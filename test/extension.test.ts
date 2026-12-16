@@ -12,16 +12,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import harness2, {
-  newRunId,
-  parseRunArgs,
-  resolveRunDir,
-  runHarness,
-} from "../src/extension.ts";
+import harness2, { newRunId, parseRunArgs, resolveRunDir, runHarness } from "../src/extension.ts";
 import type { HarnessDeps } from "../src/extension.ts";
 import { emitLesson, Library } from "../src/library.ts";
 import type { ModeResult, RunInput } from "../src/recursion.ts";
-import { readTree, writeTree } from "../src/tree.ts";
+import { PI_SURFACE, readDirAll, readTree, writeTree } from "../src/tree.ts";
 import type { Tree } from "../src/types.ts";
 
 interface Notification {
@@ -30,7 +25,7 @@ interface Notification {
 }
 
 interface FakeCtx {
-  ui: {notify(message: string, level?: "info" | "warning" | "error"): void};
+  ui: { notify(message: string, level?: "info" | "warning" | "error"): void };
   notifications: Notification[];
 }
 
@@ -41,7 +36,7 @@ interface RegisteredCommand {
 
 interface RegisteredTool {
   name: string;
-  parameters: {required?: string[]};
+  parameters: { required?: string[] };
   execute: (...a: unknown[]) => unknown;
 }
 
@@ -56,7 +51,7 @@ function fakeCtx(): FakeCtx {
   const notifications: Notification[] = [];
   return {
     notifications,
-    ui: {notify: (message, level) => notifications.push({message, level})},
+    ui: { notify: (message, level) => notifications.push({ message, level }) },
   };
 }
 
@@ -84,9 +79,9 @@ function fakeResult(overrides: Partial<ModeResult> = {}): ModeResult {
     mode: "parallel",
     k: 1,
     taskSlug: "t",
-    stages: [{name: "propose-general-1", ok: true, attempts: 1, costUsd: 0.01, detail: "d"}],
-    finalTree: {"systemprompt.md": "NEW PROMPT", "extra.md": "e"},
-    best: {label: "general-1", score: 7.5},
+    stages: [{ name: "propose-general-1", ok: true, attempts: 1, costUsd: 0.01, detail: "d" }],
+    finalTree: { "systemprompt.md": "NEW PROMPT", "extra.md": "e" },
+    best: { label: "general-1", score: 7.5 },
     deliverable: "done",
     fellBack: [],
     ...overrides,
@@ -105,17 +100,17 @@ function runDeps(): {
     runMode: ((_mode: "parallel" | "sequential", input: RunInput) => {
       modeSeen = _mode;
       captured = input;
-      return Promise.resolve(fakeResult({k: input.k, mode: _mode}));
+      return Promise.resolve(fakeResult({ k: input.k, mode: _mode }));
     }) as HarnessDeps["runMode"],
   };
-  return {deps, captured: () => captured, modeSeen: () => modeSeen};
+  return { deps, captured: () => captured, modeSeen: () => modeSeen };
 }
 
 async function seedHarness(stateDir: string, tree: Tree): Promise<void> {
-  mkdirSync(join(stateDir, "harness"), {recursive: true});
+  mkdirSync(join(stateDir, "harness"), { recursive: true });
   for (const [rel, content] of Object.entries(tree)) {
     const target = join(stateDir, "harness", rel);
-    mkdirSync(dirname(target), {recursive: true});
+    mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content, "utf8");
   }
 }
@@ -127,8 +122,8 @@ const SEED: Tree = {
   "tool_descriptions/tool_guidance.md": "TG",
 };
 
-test("newRunId reads r-<yyyymmdd>-<4 hex>", () => {
-  assert.match(newRunId(), /^r-\d{8}-[0-9a-f]{4}$/);
+test("newRunId reads r-<yyyymmdd>-<8 hex>", () => {
+  assert.match(newRunId(), /^r-\d{8}-[0-9a-f]{8}$/);
 });
 
 test("parseRunArgs splits the quoted task from --k/--mode flags", () => {
@@ -137,7 +132,7 @@ test("parseRunArgs splits the quoted task from --k/--mode flags", () => {
     k: 2,
     mode: "sequential",
   });
-  assert.deepEqual(parseRunArgs("raw words --k 3"), {task: "raw words", k: 3, mode: undefined});
+  assert.deepEqual(parseRunArgs("raw words --k 3"), { task: "raw words", k: 3, mode: undefined });
   assert.throws(() => parseRunArgs("--k 1"), /usage/);
   assert.throws(() => parseRunArgs('"t" --k 0'), /--k/);
   assert.throws(() => parseRunArgs('"t" --k'), /--k expects a value/);
@@ -164,8 +159,8 @@ test("the factory registers exactly six commands and one tool", () => {
 test("runHarness archives report.md, stages.json and final/ under runs/<slug>/<run>", async () => {
   const stateDir = tempState();
   await seedHarness(stateDir, SEED);
-  const {deps, captured} = runDeps();
-  const outcome = await runHarness({task: "do X", k: 2, mode: "parallel", stateDir}, deps);
+  const { deps, captured } = runDeps();
+  const outcome = await runHarness({ task: "do X", k: 2, mode: "parallel", stateDir }, deps);
   assert.equal(outcome.runId, "r-20251020-cafe");
   assert.equal(outcome.ok, true);
   assert.equal(outcome.finalTreeFiles, 2);
@@ -175,7 +170,7 @@ test("runHarness archives report.md, stages.json and final/ under runs/<slug>/<r
   assert.equal(input.taskSlug, "do-x");
   assert.equal(input.k, 2);
   assert.deepEqual(input.baseTree, SEED);
-  assert.deepEqual(input.models, {channel: ""});
+  assert.deepEqual(input.models, { channel: "" });
   assert.equal(input.wallSeconds, 900);
   assert.equal(input.piBin, "pi");
   // Everything groups under the task slug; the report path shows the grouped layout.
@@ -186,20 +181,23 @@ test("runHarness archives report.md, stages.json and final/ under runs/<slug>/<r
   assert.ok(report.includes("**Best:** general-1 (score 7.5)"));
   assert.equal(readFileSync(join(runDir, "final", "systemprompt.md"), "utf8"), "NEW PROMPT");
   assert.equal(readFileSync(join(runDir, "final", "extra.md"), "utf8"), "e");
-  const archived = JSON.parse(readFileSync(join(runDir, "stages.json"), "utf8")) as {ok: boolean};
+  const archived = JSON.parse(readFileSync(join(runDir, "stages.json"), "utf8")) as { ok: boolean };
   assert.equal(archived.ok, true);
   assert.ok(!existsSync(join(stateDir, "runs", "r-20251020-cafe")));
 });
 
 test("runHarness refuses to run without a harness tree and points at h2:init", async () => {
   const stateDir = tempState();
-  await assert.rejects(() => runHarness({task: "t", stateDir}, {newRunId: () => "r-x"}), /h2:init/);
+  await assert.rejects(
+    () => runHarness({ task: "t", stateDir }, { newRunId: () => "r-x" }),
+    /h2:init/,
+  );
 });
 
 test("h2:init seeds the state tree and config.json, and is idempotent", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   const ctx = fakeCtx();
   await pi.commands.get("h2:init")!.handler("", ctx);
   const harnessDir = join(stateDir, "harness");
@@ -218,10 +216,10 @@ test("h2:init seeds the state tree and config.json, and is idempotent", async ()
   assert.ok(readFileSync(join(stateDir, "config.json"), "utf8").includes('"wallSeconds": 900'));
   assert.ok(ctx.notifications.at(-1)!.message.includes("created:"));
 
-  const before = readTree(harnessDir);
+  const before = readDirAll(harnessDir);
   const ctx2 = fakeCtx();
   await pi.commands.get("h2:init")!.handler("", ctx2);
-  assert.deepEqual(readTree(harnessDir), before);
+  assert.deepEqual(readDirAll(harnessDir), before);
   const second = ctx2.notifications.at(-1)!.message;
   assert.ok(second.includes("created: nothing"));
   assert.ok(second.includes("skipped"));
@@ -230,10 +228,10 @@ test("h2:init seeds the state tree and config.json, and is idempotent", async ()
 test("h2:run happy path parses flags, runs the flow and notifies the report", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   await pi.commands.get("h2:init")!.handler("", fakeCtx());
-  const {deps} = runDeps();
-  harness2(asPi(pi), {stateDir, deps});
+  const { deps } = runDeps();
+  harness2(asPi(pi), { stateDir, deps });
   const ctx = fakeCtx();
   await pi.commands.get("h2:run")!.handler('"fix the flaky test" --k 2 --mode sequential', ctx);
   assert.equal(ctx.notifications[0]!.level, "info");
@@ -251,38 +249,43 @@ test("h2:run happy path parses flags, runs the flow and notifies the report", as
 test("h2:adopt backs up the previous tree once and replaces the harness exactly", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   await pi.commands.get("h2:init")!.handler("", fakeCtx());
-  const finalTree: Tree = {"systemprompt.md": "NEW", "extra.md": "e"};
+  const finalTree: Tree = { "systemprompt.md": "NEW", "scripts/tool.py": "print(1)" };
   const finalDir = join(stateDir, "runs", "demo-task", "r-x", "final");
-  mkdirSync(finalDir, {recursive: true});
-  writeTree(finalTree, finalDir);
-  const beforeTree = readTree(join(stateDir, "harness"));
+  mkdirSync(finalDir, { recursive: true });
+  writeTree(PI_SURFACE, finalTree, finalDir);
+  const beforeTree = readTree(PI_SURFACE, join(stateDir, "harness"));
+  // An off-surface file in the harness is the user's own: write_tree preserves it.
+  writeFileSync(join(stateDir, "harness", "user-notes.txt"), "mine");
 
   // A bare runid resolves through the grouped layout (runs/*/<runid> search).
   const ctx = fakeCtx();
   await pi.commands.get("h2:adopt")!.handler("r-x", ctx);
   const backupDir = join(stateDir, "harness.bak-r-x");
   assert.deepEqual(
-    readTree(backupDir),
-    beforeTree,
-    "the backup preserves the previous tree byte-exactly",
+    readDirAll(backupDir),
+    { ...beforeTree, "user-notes.txt": "mine" },
+    "the backup preserves the previous tree byte-exactly (off-surface files included)",
   );
-  assert.deepEqual(readTree(join(stateDir, "harness")), finalTree);
-  assert.ok(!existsSync(join(stateDir, "harness", "guardrails.md")));
-  assert.ok(ctx.notifications.at(-1)!.message.includes("5 file(s) changed"));
-  assert.ok(ctx.notifications.at(-1)!.message.includes("1 added, 1 modified, 3 deleted"));
+  const afterAdopt = readTree(PI_SURFACE, join(stateDir, "harness"));
+  assert.equal(afterAdopt["systemprompt.md"], "NEW");
+  assert.equal(afterAdopt["scripts/tool.py"], "print(1)");
+  assert.ok(afterAdopt["guardrails.md"] !== undefined, "always-on files stay present");
+  assert.equal(readFileSync(join(stateDir, "harness", "user-notes.txt"), "utf8"), "mine");
+  assert.ok(ctx.notifications.at(-1)!.message.includes("3 file(s) changed"));
+  assert.ok(ctx.notifications.at(-1)!.message.includes("1 added, 2 modified, 0 deleted"));
 
-  const backupBefore = readTree(backupDir);
+  const backupBefore = readDirAll(backupDir);
   const ctx2 = fakeCtx();
   await pi.commands.get("h2:adopt")!.handler("demo-task/r-x", ctx2);
-  assert.deepEqual(readTree(backupDir), backupBefore, "the backup is one-time");
+  assert.deepEqual(readDirAll(backupDir), backupBefore, "the backup is one-time");
 });
 
 test("resolveRunDir: direct slug/runid hit, bare-runid search hit, guided miss", () => {
   const stateDir = tempState();
-  mkdirSync(join(stateDir, "runs", "demo-task", "r-1"), {recursive: true});
-  mkdirSync(join(stateDir, "runs", "another", "r-1"), {recursive: true});
+  mkdirSync(join(stateDir, "runs", "demo-task", "r-1"), { recursive: true });
+  mkdirSync(join(stateDir, "runs", "another", "r-1"), { recursive: true });
 
   // The direct form is used exactly as given.
   assert.deepEqual(resolveRunDir(stateDir, "demo-task/r-1"), {
@@ -302,7 +305,7 @@ test("resolveRunDir: direct slug/runid hit, bare-runid search hit, guided miss",
   assert.throws(() => resolveRunDir(stateDir, "r-nope"), /task-slug/);
   assert.throws(() => resolveRunDir(stateDir, "demo-task/r-nope"), /remain on disk/);
   // Flat-layout runs (created before grouping) are not resolved by either form.
-  mkdirSync(join(stateDir, "runs", "r-flat"), {recursive: true});
+  mkdirSync(join(stateDir, "runs", "r-flat"), { recursive: true });
   assert.throws(() => resolveRunDir(stateDir, "r-flat"), /remain on disk/);
   assert.throws(() => resolveRunDir(stateDir, ""), /run reference is required/);
 });
@@ -312,10 +315,10 @@ test("runHarness threads config.json values into the run input", async () => {
   await seedHarness(stateDir, SEED);
   writeFileSync(
     join(stateDir, "config.json"),
-    JSON.stringify({channelModel: "vendor/model", k: 3}),
+    JSON.stringify({ channelModel: "vendor/model", k: 3 }),
   );
-  const {deps, captured, modeSeen} = runDeps();
-  await runHarness({task: "t", stateDir}, deps);
+  const { deps, captured, modeSeen } = runDeps();
+  await runHarness({ task: "t", stateDir }, deps);
   const input = captured();
   assert.ok(input);
   assert.equal(input.models.channel, "vendor/model");
@@ -327,7 +330,7 @@ test("long report notifies summary + path; fell-back runs warn, not claim succes
   const pi = fakePi();
   const stateDir = tempState();
   await seedHarness(stateDir, SEED);
-  const bigStages = Array.from({length: 40}, (_, i) => ({
+  const bigStages = Array.from({ length: 40 }, (_, i) => ({
     name: `stage-${i}`,
     ok: true,
     attempts: 1,
@@ -347,7 +350,7 @@ test("long report notifies summary + path; fell-back runs warn, not claim succes
         }),
       )) as HarnessDeps["runMode"],
   };
-  harness2(asPi(pi), {stateDir, deps});
+  harness2(asPi(pi), { stateDir, deps });
   const ctx = fakeCtx();
   await pi.commands.get("h2:run")!.handler('"t"', ctx);
   const last = ctx.notifications.at(-1)!;
@@ -361,7 +364,7 @@ test("long report notifies summary + path; fell-back runs warn, not claim succes
 
 test("h2:status on an uninitialized state reports nothing yet", async () => {
   const pi = fakePi();
-  harness2(asPi(pi), {stateDir: tempState()});
+  harness2(asPi(pi), { stateDir: tempState() });
   const ctx = fakeCtx();
   await pi.commands.get("h2:status")!.handler("", ctx);
   const message = ctx.notifications.at(-1)!.message;
@@ -372,7 +375,7 @@ test("h2:status on an uninitialized state reports nothing yet", async () => {
 test("h2:adopt with an unknown or missing runid reports an error", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   const ctx = fakeCtx();
   await pi.commands.get("h2:adopt")!.handler("r-nope", ctx);
   assert.equal(ctx.notifications.at(-1)!.level, "error");
@@ -384,7 +387,7 @@ test("h2:adopt with an unknown or missing runid reports an error", async () => {
 test("h2:status reports the ledger tail and library size", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   writeFileSync(
     join(stateDir, "ledger.jsonl"),
     `${JSON.stringify({
@@ -415,9 +418,9 @@ test("h2:status reports the ledger tail and library size", async () => {
 test("h2:report regenerates report.md from archived stages, latest run by default", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   await seedHarness(stateDir, SEED);
-  await runHarness({task: "t", stateDir}, runDeps().deps);
+  await runHarness({ task: "t", stateDir }, runDeps().deps);
   const reportPath = join(stateDir, "runs", "t", "r-20251020-cafe", "report.md");
   const ctx = fakeCtx();
   await pi.commands.get("h2:report")!.handler("", ctx);
@@ -431,12 +434,12 @@ test("h2:report regenerates report.md from archived stages, latest run by defaul
 test("h2:report degrades to the ledger tail for runs without archived stages", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   const runDir = join(stateDir, "runs", "legacy", "r-old");
-  mkdirSync(runDir, {recursive: true});
+  mkdirSync(runDir, { recursive: true });
   writeFileSync(
     join(stateDir, "ledger.jsonl"),
-    `${JSON.stringify({stage: "compose", ok: false})}\n`,
+    `${JSON.stringify({ stage: "compose", ok: false })}\n`,
     "utf8",
   );
   const ctx = fakeCtx();
@@ -450,7 +453,7 @@ test("h2:report degrades to the ledger tail for runs without archived stages", a
 test("h2:report with an unknown runid reports an error", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   const ctx = fakeCtx();
   await pi.commands.get("h2:report")!.handler("r-nope", ctx);
   assert.equal(ctx.notifications.at(-1)!.level, "error");
@@ -459,7 +462,7 @@ test("h2:report with an unknown runid reports an error", async () => {
 test("command handlers catch failures and notify at level error instead of throwing", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   const ctx = fakeCtx();
   await pi.commands.get("h2:run")!.handler('"t"', ctx);
   assert.equal(ctx.notifications.at(-1)!.level, "error");
@@ -471,13 +474,13 @@ test("the h2_run tool runs the same flow and returns a summarizing result", asyn
   const pi = fakePi();
   const stateDir = tempState();
   await seedHarness(stateDir, SEED);
-  const {deps} = runDeps();
-  harness2(asPi(pi), {stateDir, deps});
+  const { deps } = runDeps();
+  harness2(asPi(pi), { stateDir, deps });
   const ctx = fakeCtx();
   const tool = pi.tools.get("h2_run")!;
-  const result = (await tool.execute("call-1", {task: "t"}, undefined, undefined, ctx)) as {
-    content: Array<{type: string; text: string}>;
-    details: {runId: string; ok: boolean; best: {label: string} | null; finalTreeFiles: number};
+  const result = (await tool.execute("call-1", { task: "t" }, undefined, undefined, ctx)) as {
+    content: Array<{ type: string; text: string }>;
+    details: { runId: string; ok: boolean; best: { label: string } | null; finalTreeFiles: number };
     isError?: boolean;
   };
   assert.equal(result.details.runId, "r-20251020-cafe");
@@ -491,11 +494,11 @@ test("the h2_run tool runs the same flow and returns a summarizing result", asyn
 test("the h2_run tool reports failures with isError instead of throwing", async () => {
   const pi = fakePi();
   const stateDir = tempState();
-  harness2(asPi(pi), {stateDir});
+  harness2(asPi(pi), { stateDir });
   const tool = pi.tools.get("h2_run")!;
-  const result = (await tool.execute("call-1", {task: "t"}, undefined, undefined, fakeCtx())) as {
-    content: Array<{text: string}>;
-    details: {ok: boolean};
+  const result = (await tool.execute("call-1", { task: "t" }, undefined, undefined, fakeCtx())) as {
+    content: Array<{ text: string }>;
+    details: { ok: boolean };
     isError?: boolean;
   };
   assert.equal(result.isError, true);
@@ -507,7 +510,7 @@ test("the h2_run tool reports failures with isError instead of throwing", async 
  * the publish tests from ever writing into the repo's real docs/ tree. */
 function publishSetup(stateDir: string): string {
   const docsRoot = mkdtempSync(join(tmpdir(), "h2-docs-"));
-  writeFileSync(join(stateDir, "config.json"), JSON.stringify({publish: {docsDir: docsRoot}}));
+  writeFileSync(join(stateDir, "config.json"), JSON.stringify({ publish: { docsDir: docsRoot } }));
   return docsRoot;
 }
 
@@ -516,14 +519,14 @@ test("h2:publish writes the stored lesson under <docsDir>/harness2", async () =>
   const stateDir = tempState();
   const docsRoot = publishSetup(stateDir);
   try {
-    mkdirSync(join(stateDir, "runs", "demo", "r-x"), {recursive: true});
+    mkdirSync(join(stateDir, "runs", "demo", "r-x"), { recursive: true });
     new Library(stateDir).add({
       taskSlug: "demo",
       tree: SEED,
-      lessons: emitLesson({taskSlug: "demo", runId: "p-1", verdict: "pass", body: "# lesson"}),
+      lessons: emitLesson({ taskSlug: "demo", runId: "p-1", verdict: "pass", body: "# lesson" }),
       summary: "demo",
     });
-    harness2(asPi(pi), {stateDir});
+    harness2(asPi(pi), { stateDir });
     const ctx = fakeCtx();
     await pi.commands.get("h2:publish")!.handler("demo/r-x", ctx);
     const target = join(docsRoot, "harness2", "demo.md");
@@ -537,7 +540,7 @@ test("h2:publish writes the stored lesson under <docsDir>/harness2", async () =>
     assert.ok(note.message.includes(target));
     assert.ok(note.message.includes("machine-confirmed"));
   } finally {
-    rmSync(docsRoot, {recursive: true, force: true});
+    rmSync(docsRoot, { recursive: true, force: true });
   }
 });
 
@@ -546,14 +549,14 @@ test("h2:publish reports the unverified tier when the stored lesson has no verif
   const stateDir = tempState();
   const docsRoot = publishSetup(stateDir);
   try {
-    mkdirSync(join(stateDir, "runs", "shaky", "r-y"), {recursive: true});
+    mkdirSync(join(stateDir, "runs", "shaky", "r-y"), { recursive: true });
     new Library(stateDir).add({
       taskSlug: "shaky",
       tree: SEED,
-      lessons: emitLesson({taskSlug: "shaky", runId: "p-2", verdict: "partial", body: "b"}),
+      lessons: emitLesson({ taskSlug: "shaky", runId: "p-2", verdict: "partial", body: "b" }),
       summary: "shaky",
     });
-    harness2(asPi(pi), {stateDir});
+    harness2(asPi(pi), { stateDir });
     const ctx = fakeCtx();
     await pi.commands.get("h2:publish")!.handler("r-y", ctx);
     assert.ok(readFileSync(join(docsRoot, "harness2", "shaky.md"), "utf8").startsWith("---\n"));
@@ -561,7 +564,7 @@ test("h2:publish reports the unverified tier when the stored lesson has no verif
     assert.equal(note.level, "info");
     assert.ok(note.message.includes("unverified"));
   } finally {
-    rmSync(docsRoot, {recursive: true, force: true});
+    rmSync(docsRoot, { recursive: true, force: true });
   }
 });
 
@@ -570,8 +573,8 @@ test("h2:publish without a stored lesson errors and writes nothing", async () =>
   const stateDir = tempState();
   const docsRoot = publishSetup(stateDir);
   try {
-    mkdirSync(join(stateDir, "runs", "old-task", "r-old"), {recursive: true});
-    harness2(asPi(pi), {stateDir});
+    mkdirSync(join(stateDir, "runs", "old-task", "r-old"), { recursive: true });
+    harness2(asPi(pi), { stateDir });
     const ctx = fakeCtx();
     await pi.commands.get("h2:publish")!.handler("r-old", ctx);
     const note = ctx.notifications.at(-1)!;
@@ -579,7 +582,7 @@ test("h2:publish without a stored lesson errors and writes nothing", async () =>
     assert.ok(note.message.includes("re-run h2:run"));
     assert.ok(!existsSync(join(docsRoot, "harness2")), "nothing is written without a lesson");
   } finally {
-    rmSync(docsRoot, {recursive: true, force: true});
+    rmSync(docsRoot, { recursive: true, force: true });
   }
 });
 
@@ -589,4 +592,69 @@ test("independence: no src file references the consumer package (grep-clean)", (
     const text = readFileSync(join(srcDir, name), "utf8");
     assert.doesNotMatch(text, /okf[_-]?god/i, `${name} must not reference the consumer`);
   }
+});
+
+test("resolveRunDir rejects traversal and separator-bearing references", () => {
+  const stateDir = tempState();
+  mkdirSync(join(stateDir, "runs", "demo", "r-1"), { recursive: true });
+  for (const bad of ["../r-1", "demo/../../etc", "..", "demo/..", "a/b/c", "demo/r-1/"]) {
+    assert.throws(() => resolveRunDir(stateDir, bad), /invalid|run reference|task-slug|remain on disk/);
+  }
+  // Traversal that would escape runs/ must never resolve even if the target exists.
+  const escaped = join(stateDir, "outside", "demo");
+  mkdirSync(escaped, { recursive: true });
+  assert.throws(() => resolveRunDir(stateDir, "demo/../../outside/demo"));
+});
+
+test("h2:adopt and h2:publish reject traversal references without touching the filesystem", async () => {
+  const pi = fakePi();
+  const stateDir = tempState();
+  await seedHarness(stateDir, SEED);
+  harness2(asPi(pi), { stateDir });
+  const adoptCtx = fakeCtx();
+  await pi.commands.get("h2:adopt")!.handler("../evil", adoptCtx);
+  assert.equal(adoptCtx.notifications.at(-1)!.level, "error");
+  const pubCtx = fakeCtx();
+  await pi.commands.get("h2:publish")!.handler("../evil", pubCtx);
+  assert.equal(pubCtx.notifications.at(-1)!.level, "error");
+});
+
+test("the h2_run tool validates task, k bounds and mode before doing work", async () => {
+  const pi = fakePi();
+  const stateDir = tempState();
+  await seedHarness(stateDir, SEED);
+  const { deps, captured } = runDeps();
+  harness2(asPi(pi), { stateDir, deps });
+  const tool = pi.tools.get("h2_run")!;
+  const ctx = fakeCtx();
+  for (const params of [
+    { task: "" },
+    { task: "t", k: 0 },
+    { task: "t", k: 1.5 },
+    { task: "t", k: 999 },
+    { task: "t", mode: "both" },
+  ]) {
+    const res = (await tool.execute("c", params, undefined, undefined, ctx)) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    assert.equal(res.isError, true);
+    assert.ok(res.content[0]!.text.includes("h2_run failed"));
+  }
+  assert.equal(captured(), null, "no run was started for invalid params");
+});
+
+test("h2:report reproduces the archived report byte-for-byte", async () => {
+  const pi = fakePi();
+  const stateDir = tempState();
+  await seedHarness(stateDir, SEED);
+  const { deps } = runDeps();
+  const outcome = await runHarness({ task: "t", stateDir }, deps);
+  harness2(asPi(pi), { stateDir, deps });
+  const ctx = fakeCtx();
+  await pi.commands.get("h2:report")!.handler(outcome.runId, ctx);
+  assert.equal(ctx.notifications.at(-1)!.level, "info");
+  const rerendered = readFileSync(outcome.reportPath, "utf8");
+  assert.equal(rerendered, outcome.report);
+  assert.ok(rerendered.includes("## Changed files vs base"));
 });

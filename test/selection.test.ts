@@ -43,11 +43,11 @@ test("isBase matches only the exact base label", () => {
 
 test("orderGradedFirst is a stable graded-first partition; the input is untouched", () => {
   const items = [
-    {id: "a", graded: false},
-    {id: "b", graded: true},
-    {id: "c", graded: false},
-    {id: "d", graded: true},
-    {id: "e", graded: true},
+    { id: "a", graded: false },
+    { id: "b", graded: true },
+    { id: "c", graded: false },
+    { id: "d", graded: true },
+    { id: "e", graded: true },
   ];
   const out = orderGradedFirst(items, (i) => i.graded);
   assert.deepEqual(
@@ -62,6 +62,12 @@ test("orderGradedFirst is a stable graded-first partition; the input is untouche
 
 test("orderGradedFirst keeps everything when nothing (or everything) is graded", () => {
   const all = [1, 2, 3];
-  assert.deepEqual(orderGradedFirst(all, () => false), [1, 2, 3]);
-  assert.deepEqual(orderGradedFirst(all, () => true), [1, 2, 3]);
+  assert.deepEqual(
+    orderGradedFirst(all, () => false),
+    [1, 2, 3],
+  );
+  assert.deepEqual(
+    orderGradedFirst(all, () => true),
+    [1, 2, 3],
+  );
 });

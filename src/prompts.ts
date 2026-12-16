@@ -434,6 +434,7 @@ export interface ReflectMissionInput {
 export function buildReflectMission(input: ReflectMissionInput): string {
   const parts = [
     `# THE TASK\n\n${input.task.trim()}`,
+    EVIDENCE_BOUNDARY,
     `# THE RUN'S TRAJECTORY\n\n${clip(input.trajectory, MAX_CLIP_CHARS)}`,
     `# THE FINAL HARNESS\n\n${treeListing(input.tree)}`,
     tidy(

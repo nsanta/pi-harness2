@@ -7,8 +7,9 @@
  * -- and an unavailable judgement is NEVER cached as a zero and NEVER read as a fail. The
  * "unavailable" verdict is the exclusion marker; consumers must filter on it, not on score. */
 
-import { readFileSync } from "node:fs";
 import { callChannel } from "./channel.ts";
+import { readFileCapped } from "./process.ts";
+import { EVIDENCE_BOUNDARY } from "./prompts.ts";
 import { blockText, clip, isRecord } from "./runner.ts";
 import type { ChannelReply } from "./types.ts";
 
@@ -79,6 +80,7 @@ function buildJudgeMission(input: JudgeInput): string {
   const parts = [
     `# THE TASK\n\n${input.task.trim()}`,
     input.rubric?.trim() ? `# THE RUBRIC\n\n${input.rubric.trim()}` : null,
+    EVIDENCE_BOUNDARY,
     `# THE DELIVERABLE\n\n${input.deliverable}`,
     `# THE TRAJECTORY\n\n${clip(input.trajectory, MAX_TRAJECTORY_CHARS)}`,
     tidy(
@@ -103,9 +105,12 @@ const USABLE_VERDICTS = new Set(["pass", "partial", "fail"]);
  * a verdict outside pass/partial/fail, or a missing/non-finite score. The score is clamped
  * into [0, 1] (documented choice: anchoring is instructed in the system prompt; only the
  * range is enforced here). Non-string evidence entries are dropped, a missing notes is "". */
-function parseJudgement(
-  text: string,
-): {verdict: "pass" | "partial" | "fail"; score: number; evidence: string[]; notes: string} | null {
+function parseJudgement(text: string): {
+  verdict: "pass" | "partial" | "fail";
+  score: number;
+  evidence: string[];
+  notes: string;
+} | null {
   if (!text.trim()) return null;
   let obj: unknown;
   try {
@@ -123,12 +128,12 @@ function parseJudgement(
     ? obj["evidence"].filter((e): e is string => typeof e === "string")
     : [];
   const notes = typeof obj["notes"] === "string" ? obj["notes"] : "";
-  return {verdict: verdict as "pass" | "partial" | "fail", score, evidence, notes};
+  return { verdict: verdict as "pass" | "partial" | "fail", score, evidence, notes };
 }
 
 /** The exclusion marker of the honesty invariant: score 0 that is NEVER a zero. */
 export function unavailableJudgement(note: string, costUsd = 0): Judgement {
-  return {verdict: "unavailable", score: 0, evidence: [], notes: note, costUsd};
+  return { verdict: "unavailable", score: 0, evidence: [], notes: note, costUsd };
 }
 
 function errText(e: unknown): string {
@@ -159,18 +164,14 @@ export async function judge(input: JudgeInput): Promise<Judgement> {
       : "the judge channel produced no parseable reply";
     return unavailableJudgement(why, reply.costUsd);
   }
-  return {...parsed, costUsd: reply.costUsd};
+  return { ...parsed, costUsd: reply.costUsd };
 }
 
 /** The last assistant message_end text of a pi `--mode json` stream: the probe's
  * deliverable. "" when the stream is missing, unreadable, or holds no assistant text. */
 export function extractLastAssistantText(streamPath: string): string {
-  let raw: string;
-  try {
-    raw = readFileSync(streamPath, "utf8");
-  } catch {
-    return "";
-  }
+  const raw = readFileCapped(streamPath, 64 * 1024 * 1024);
+  if (raw === null) return "";
   const lines = raw.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const s = lines[i]!.trim();

@@ -6,6 +6,104 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+/** Method constants, ported from config.py module level. */
+export const PHASE_WIDTH = 2;
+export const TRANSPORT_ATTEMPTS = 2;
+export const PROPOSER_CONCURRENCY = 2;
+
+/** Upper bound on the recursion budget k: a run makes O(k) real model calls, so an
+ * unbounded k is a cost/DoS lever (especially from the model-callable h2_run tool). */
+export const MAX_K = 16;
+
+/** Environment variables safe to pass to a child pi session by default. Everything else
+ * is dropped (allowlist, never a denylist): provider credentials are re-added per model
+ * via providerKeys. This prevents arbitrary host secrets (CI tokens, cloud keys, SSH
+ * agent sockets, custom tokens) from leaking into a process that executes model output. */
+export const CHILD_ENV_ALLOW: ReadonlySet<string> = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TZ",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_STATE_HOME",
+  "PI_CODING_AGENT_DIR",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+]);
+
+/** Legacy name kept for the config surface/docs: names that must NEVER reach a child. */
+export const SCRUB_ENV: ReadonlySet<string> = new Set([
+  "HARNESS2_JUDGE_API_KEY",
+  "HARNESS2_BRIDGE_KEY",
+  "HARNESS2_CODEX_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_BEDROCK_BASE_URL",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "SLACK_BOT_TOKEN",
+  "SLACK_WEBHOOK_URL",
+  "JIRA_API_TOKEN",
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AWS_BEARER_TOKEN_BEDROCK",
+]);
+
+const PROVIDER_KEYS: Record<string, readonly string[]> = {
+  openai: ["OPENAI_API_KEY"],
+  anthropic: ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"],
+  google: ["GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY"],
+  "amazon-bedrock": [
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+  ],
+};
+
+/** Build a child-process environment from an ALLOWLIST of safe names plus the explicit
+ * per-call `keep` list (provider keys for the chosen model). Never pass arbitrary host
+ * environment variables to a process that runs model-generated content. */
+export function scrubEnv(
+  baseEnv: Record<string, string | undefined> | undefined = undefined,
+  opts: { keep?: readonly string[] } = {},
+): Record<string, string> {
+  const src = baseEnv ?? process.env;
+  const allow = new Set<string>([...CHILD_ENV_ALLOW, ...(opts.keep ?? [])]);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (v !== undefined && allow.has(k)) out[k] = v;
+  }
+  return out;
+}
+
+/** The scrubbed credentials a provider-prefixed model needs (config.py provider_keys). */
+export function providerKeys(model: string): readonly string[] {
+  return PROVIDER_KEYS[model.split("/", 1)[0] ?? ""] ?? [];
+}
+
 /** The tunable subset of HarnessConfig, written verbatim as the h2:init seed config.json.
  * stateDir is positional (where the config lives) and never appears in the file. */
 export const CONFIG_DEFAULTS: Omit<HarnessConfig, "stateDir"> = {
@@ -15,6 +113,9 @@ export const CONFIG_DEFAULTS: Omit<HarnessConfig, "stateDir"> = {
   mode: "parallel",
   wallSeconds: 900,
   piBin: "pi",
+  domain: "general",
+  seed: null,
+  tag: "",
 };
 
 /** Default state root: <cwd>/.harness2. */
@@ -44,11 +145,17 @@ export interface HarnessConfig {
   wallSeconds: number;
   /** pi binary invoked for channel calls and probes. */
   piBin: string;
+  /** The grouping unit tasks are organized under (library scoping, namespaces). */
+  domain: string;
+  /** Seeded stream shuffle for multi-task runs; null is the reference order. */
+  seed: number | null;
+  /** Run tag; becomes a namespace path segment. */
+  tag: string;
   /** Optional publish settings. h2:publish is the ONLY feature allowed to write outside
    * the state directory, and only when that command runs; docsDir defaults to
    * DEFAULT_DOCS_DIR when absent. Kept out of CONFIG_DEFAULTS, so the seeded config.json
    * carries no docs-write path until the user opts in. */
-  publish?: {docsDir?: string};
+  publish?: { docsDir?: string };
 }
 
 function fail(source: string, key: string, value: unknown, want: string): Error {
@@ -67,6 +174,21 @@ function asPositiveInt(source: string, key: string, value: unknown): number {
   return value;
 }
 
+function asK(source: string, key: string, value: unknown): number {
+  const n = asPositiveInt(source, key, value);
+  if (n > MAX_K) throw fail(source, key, value, `an integer in 1..${MAX_K}`);
+  return n;
+}
+
+function asKEnv(source: string, key: string, raw: unknown): number {
+  const n = Number(raw);
+  if (typeof raw !== "string" || raw.trim() === "" || !Number.isInteger(n) || n <= 0) {
+    throw fail(source, key, raw, "an integer > 0");
+  }
+  if (n > MAX_K) throw fail(source, key, raw, `an integer in 1..${MAX_K}`);
+  return n;
+}
+
 function asPositiveNumber(source: string, key: string, value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     throw fail(source, key, value, "a finite number > 0");
@@ -81,29 +203,45 @@ function asMode(source: string, key: string, value: unknown): "parallel" | "sequ
   return value;
 }
 
-function asPublish(source: string, key: string, value: unknown): {docsDir?: string} {
+function asDocsDir(source: string, key: string, value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw fail(source, key, value, "a non-empty string");
+  }
+  if (value.includes("\0") || value.split(/[\\/]/).includes("..")) {
+    throw fail(source, key, value, "a path without '..' segments");
+  }
+  return value;
+}
+
+function asPublish(source: string, key: string, value: unknown): { docsDir?: string } {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw fail(source, key, value, "an object with an optional docsDir");
   }
   const docsDir = (value as Record<string, unknown>)["docsDir"];
   if (docsDir === undefined) return {};
-  if (typeof docsDir !== "string" || docsDir.trim() === "") {
-    throw fail(source, `${key}.docsDir`, docsDir, "a non-empty string");
-  }
-  return {docsDir};
+  return { docsDir: asDocsDir(source, `${key}.docsDir`, docsDir) };
 }
 
 type Validator<T> = (source: string, key: string, value: unknown) => T;
 
-type KnownValue = string | number | "parallel" | "sequential" | {docsDir?: string};
+type KnownValue =
+  | string
+  | number
+  | "parallel"
+  | "sequential"
+  | { docsDir?: string }
+  | null;
 
 const FILE_KEYS: Record<string, Validator<KnownValue>> = {
   channelModel: asString,
   solverModel: asString,
-  k: asPositiveInt,
+  k: asK,
   mode: asMode,
   wallSeconds: asPositiveNumber,
   piBin: asString,
+  domain: asString,
+  seed: asSeed,
+  tag: asTag,
   publish: asPublish,
 };
 
@@ -111,16 +249,19 @@ const ENV_KEYS: Record<string, Validator<KnownValue>> = {
   H2_CHANNEL_MODEL: asString,
   H2_SOLVER_MODEL: asString,
   H2_PI_BIN: asString,
+  H2_DOMAIN: asString,
+  H2_TAG: asTag,
   // Numeric env validators parse the raw string themselves so failures name the exact
   // bytes the user wrote, never a derived NaN or 0.
-  H2_K: (source, key, raw) => {
+  H2_K: asKEnv,
+  H2_MODE: asMode,
+  H2_SEED: (source, key, raw) => {
     const n = Number(raw);
-    if (raw.trim() === "" || !Number.isInteger(n) || n <= 0) {
-      throw fail(source, key, raw, "an integer > 0");
+    if (raw.trim() === "" || !Number.isInteger(n) || n < 0) {
+      throw fail(source, key, raw, "a non-negative integer");
     }
     return n;
   },
-  H2_MODE: asMode,
   H2_WALL_SECONDS: (source, key, raw) => {
     const n = Number(raw);
     if (raw.trim() === "" || !Number.isFinite(n) || n <= 0) {
@@ -128,17 +269,41 @@ const ENV_KEYS: Record<string, Validator<KnownValue>> = {
     }
     return n;
   },
-  H2_DOCS_DIR: (source, key, raw) => {
-    if (raw.trim() === "") throw fail(source, key, raw, "a non-empty string");
-    return {docsDir: raw};
-  },
+  H2_DOCS_DIR: (source, key, raw) => ({ docsDir: asDocsDir(source, key, raw) }),
 };
+
+function asSeed(source: string, key: string, value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw fail(source, key, value, "null or a non-negative integer");
+  }
+  return value;
+}
+
+/** A tag becomes a path segment: shape-checked like validate_tag, minus the seed-spell
+ * collision rule which the namespace builder enforces. */
+function asTag(source: string, key: string, value: unknown): string {
+  if (typeof value !== "string") throw fail(source, key, value, "a string");
+  if (value === "") return value;
+  if (!/^[A-Za-z0-9_.][A-Za-z0-9_.\-]*$/.test(value)) {
+    throw fail(source, key, value, "[A-Za-z0-9_.-] with no leading '-' and no '/'");
+  }
+  if (/^s\d+(-|$)/.test(value)) {
+    throw fail(
+      source,
+      key,
+      value,
+      "a tag that does not spell a seed segment (pass seed instead)",
+    );
+  }
+  return value;
+}
 
 /** Load the effective configuration for one state directory: defaults, then config.json,
  * then env. Unknown config.json keys are ignored (forward compatibility); known keys with
  * invalid values throw, naming the file or variable at fault. */
 export function loadConfig(stateDir: string = DEFAULT_STATE_DIR): HarnessConfig {
-  const values: Omit<HarnessConfig, "stateDir"> = {...CONFIG_DEFAULTS};
+  const values: Omit<HarnessConfig, "stateDir"> = { ...CONFIG_DEFAULTS };
   const path = join(stateDir, "config.json");
   let rawFile: string;
   try {
@@ -170,7 +335,7 @@ export function loadConfig(stateDir: string = DEFAULT_STATE_DIR): HarnessConfig 
       (values as Record<string, unknown>)[ENV_TO_CONFIG[key]!] = validate(`env ${key}`, key, raw);
     }
   }
-  return {stateDir, ...values};
+  return { stateDir, ...values };
 }
 
 const ENV_TO_CONFIG: Record<string, keyof Omit<HarnessConfig, "stateDir">> = {
@@ -179,6 +344,9 @@ const ENV_TO_CONFIG: Record<string, keyof Omit<HarnessConfig, "stateDir">> = {
   H2_PI_BIN: "piBin",
   H2_K: "k",
   H2_MODE: "mode",
+  H2_SEED: "seed",
+  H2_DOMAIN: "domain",
+  H2_TAG: "tag",
   H2_WALL_SECONDS: "wallSeconds",
   H2_DOCS_DIR: "publish",
 };

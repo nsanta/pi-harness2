@@ -16,8 +16,8 @@ export interface PoolSlot {
 /** The parallel pool for k: k general slots then k domain slots, in that order. */
 export function poolSlots(k: number): PoolSlot[] {
   const out: PoolSlot[] = [];
-  for (let i = 0; i < k; i++) out.push({variant: "general"});
-  for (let i = 0; i < k; i++) out.push({variant: "domain"});
+  for (let i = 0; i < k; i++) out.push({ variant: "general" });
+  for (let i = 0; i < k; i++) out.push({ variant: "domain" });
   return out;
 }
 

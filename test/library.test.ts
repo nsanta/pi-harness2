@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { callChannel, type CallChannelOptions } from "../src/channel.ts";
+import { type CallChannelOptions } from "../src/channel.ts";
 import { emitLesson, Library, reflect, slugify } from "../src/library.ts";
 import { fingerprint } from "../src/tree.ts";
 import type { ChannelReply, Tree } from "../src/types.ts";
@@ -37,7 +37,7 @@ test("emitLesson wraps the body in stable frontmatter; pass adds the run verifie
 test("emitLesson: partial and fail emit no verifier; stale_after only when provided", () => {
   const now = new Date("2025-06-01T10:00:00.000Z");
   for (const verdict of ["partial", "fail"] as const) {
-    const out = emitLesson({taskSlug: "t", runId: "r-x", verdict, body: "b", now});
+    const out = emitLesson({ taskSlug: "t", runId: "r-x", verdict, body: "b", now });
     assert.ok(!out.includes("verified:"), `${verdict} verifies nothing`);
     assert.ok(!out.includes("- by:"), `${verdict} has no verifier events`);
     assert.ok(!out.includes("stale_after:"));
@@ -68,31 +68,39 @@ test("emitLesson normalizes the body and derives the resource from the task slug
   assert.ok(out.endsWith("a lesson\n\nanother\n"));
   assert.ok(out.includes("resource: harness2-lessons-my-task"));
   // Without a pinned instant, generated.at is a live ISO instant (nested by/at form).
-  const live = emitLesson({taskSlug: "t", runId: "r-x", verdict: "partial", body: "b"});
+  const live = emitLesson({ taskSlug: "t", runId: "r-x", verdict: "partial", body: "b" });
   assert.match(live, /^---\ntype: doc\n/);
   assert.match(live, /  at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\n/);
 });
 
-const TREE_A: Tree = {"systemprompt.md": "a\n"};
-const TREE_B: Tree = {"systemprompt.md": "b\n", "guardrails.md": "- rule\n"};
+const ALWAYS_ON_EMPTY: Tree = {
+  "guardrails.md": "",
+  "LongTermMEMORY.md": "",
+  "tool_descriptions/tool_guidance.md": "",
+};
+
+const TREE_A: Tree = { "systemprompt.md": "a\n" };
+const TREE_B: Tree = { "systemprompt.md": "b\n", "guardrails.md": "- rule\n" };
 
 /** A fresh library under a temp stateDir, cleaned up by the caller. */
-function tmpLib(): {lib: Library; root: string} {
+function tmpLib(): { lib: Library; root: string } {
   const root = mkdtempSync(join(tmpdir(), "h2-lib-"));
-  return {lib: new Library(root), root};
+  return { lib: new Library(root), root };
 }
 
 function withCleanup(root: string, fn: () => void | Promise<void>): Promise<void> {
   return Promise.resolve()
     .then(fn)
-    .finally(() => rmSync(root, {recursive: true, force: true}));
+    .finally(() => rmSync(root, { recursive: true, force: true }));
 }
 
 test("add roundtrips tree, lessons and entries; the fingerprint ties the exact bytes", () => {
-  const {lib, root} = tmpLib();
+  const { lib, root } = tmpLib();
   return withCleanup(root, () => {
-    lib.add({taskSlug: "Task One", tree: TREE_A, lessons: "# lesson", summary: "first"});
-    assert.deepEqual(lib.treeOf("task-one"), TREE_A);
+    lib.add({ taskSlug: "Task One", tree: TREE_A, lessons: "# lesson", summary: "first" });
+    // write_tree materialises every always-on file, so the read-back tree is fuller than
+    // the stored one (empty always-on files are part of a valid tree).
+    assert.deepEqual(lib.treeOf("task-one"), { ...ALWAYS_ON_EMPTY, ...TREE_A });
     assert.equal(lib.lessonsOf("task-one"), "# lesson");
     const entries = lib.entries();
     assert.equal(entries.length, 1);
@@ -113,10 +121,10 @@ test("slugify is filesystem-safe and never empty", () => {
 });
 
 test("retain keeps only the listed slugs; forget removes exactly the listed ones", () => {
-  const {lib, root} = tmpLib();
+  const { lib, root } = tmpLib();
   return withCleanup(root, () => {
     for (const s of ["alpha", "beta", "gamma"]) {
-      lib.add({taskSlug: s, tree: TREE_A, lessons: "l", summary: s});
+      lib.add({ taskSlug: s, tree: TREE_A, lessons: "l", summary: s });
     }
     assert.deepEqual(lib.retain(["alpha", "gamma"]), ["alpha", "gamma"]);
     assert.deepEqual(
@@ -131,10 +139,10 @@ test("retain keeps only the listed slugs; forget removes exactly the listed ones
 });
 
 test("rebuildIndex writes one '- slug: summary' line per entry, slug-sorted", () => {
-  const {lib, root} = tmpLib();
+  const { lib, root } = tmpLib();
   return withCleanup(root, () => {
-    lib.add({taskSlug: "zulu", tree: TREE_A, lessons: "l", summary: "last words"});
-    lib.add({taskSlug: "alpha", tree: TREE_A, lessons: "l", summary: "first words"});
+    lib.add({ taskSlug: "zulu", tree: TREE_A, lessons: "l", summary: "last words" });
+    lib.add({ taskSlug: "alpha", tree: TREE_A, lessons: "l", summary: "first words" });
     const text = lib.rebuildIndex();
     assert.deepEqual(
       text.split("\n").filter((l) => l.startsWith("- ")),
@@ -145,11 +153,11 @@ test("rebuildIndex writes one '- slug: summary' line per entry, slug-sorted", ()
 });
 
 test("add overwrites an existing slug atomically and leaves exactly one entry", () => {
-  const {lib, root} = tmpLib();
+  const { lib, root } = tmpLib();
   return withCleanup(root, () => {
-    lib.add({taskSlug: "dup", tree: TREE_A, lessons: "old", summary: "old"});
-    lib.add({taskSlug: "dup", tree: TREE_B, lessons: "new", summary: "new"});
-    assert.deepEqual(lib.treeOf("dup"), TREE_B);
+    lib.add({ taskSlug: "dup", tree: TREE_A, lessons: "old", summary: "old" });
+    lib.add({ taskSlug: "dup", tree: TREE_B, lessons: "new", summary: "new" });
+    assert.deepEqual(lib.treeOf("dup"), { ...ALWAYS_ON_EMPTY, ...TREE_B });
     assert.equal(lib.lessonsOf("dup"), "new");
     const entries = lib.entries();
     assert.equal(entries.length, 1);
@@ -165,7 +173,7 @@ test("add overwrites an existing slug atomically and leaves exactly one entry", 
 test("reflect returns lessons; any failure returns empty, never throws", async () => {
   const good: ChannelReply = {
     ok: true,
-    text: JSON.stringify({lessons: "# shared lesson"}),
+    text: JSON.stringify({ lessons: "# shared lesson" }),
     costUsd: 0.01,
     raw: "",
     attempts: 1,
@@ -186,7 +194,7 @@ test("reflect returns lessons; any failure returns empty, never throws", async (
   assert.ok(calls[0]!.system.includes("VERBATIM"));
   assert.ok(calls[0]!.mission.includes("# THE FINAL HARNESS"));
 
-  const bad: ChannelReply = {ok: true, text: "garbage", costUsd: 0.01, raw: "", attempts: 1};
+  const bad: ChannelReply = { ok: true, text: "garbage", costUsd: 0.01, raw: "", attempts: 1 };
   const badCall = async (): Promise<ChannelReply> => bad;
   const badInput = {
     task: "t",

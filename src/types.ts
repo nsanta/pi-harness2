@@ -32,6 +32,12 @@ export interface SurfaceSpec {
   pluginDir: string | null;
   /** Hooks schema file, or null when the framework has no hooks. */
   hooksFile: string | null;
+  /** Hook events the framework dispatches (checkHooks validates against these). */
+  hookEvents?: string[];
+  /** Whether skill-local scripts/*.py must also compile. */
+  compileSkillScripts?: boolean;
+  /** Reject an all-empty always-on body (single-always-on-framework rule). */
+  rejectEmptyAlwaysOn?: boolean;
   /** [relPath, body] seeds so a fresh harness shows the proposer every lever. */
   stubs: Array<[string, string]>;
 }

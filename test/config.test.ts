@@ -11,6 +11,9 @@ const ENV_KEYS = [
   "H2_PI_BIN",
   "H2_K",
   "H2_MODE",
+  "H2_SEED",
+  "H2_DOMAIN",
+  "H2_TAG",
   "H2_WALL_SECONDS",
   "H2_DOCS_DIR",
 ];
@@ -22,24 +25,24 @@ test("publish.docsDir defaults to docs; H2_DOCS_DIR overrides it", () => {
     assert.equal(resolveDocsDir(cfg), DEFAULT_DOCS_DIR);
     assert.equal(DEFAULT_DOCS_DIR, "docs");
   });
-  withEnv({H2_DOCS_DIR: "/tmp/elsewhere"}, () => {
+  withEnv({ H2_DOCS_DIR: "/tmp/elsewhere" }, () => {
     const cfg = loadConfig(tempState());
-    assert.deepEqual(cfg.publish, {docsDir: "/tmp/elsewhere"});
+    assert.deepEqual(cfg.publish, { docsDir: "/tmp/elsewhere" });
     assert.equal(resolveDocsDir(cfg), "/tmp/elsewhere");
   });
 });
 
 test("config.json publish.docsDir merges over the default; env wins over the file", () => {
   const dir = tempState();
-  writeFileSync(join(dir, "config.json"), JSON.stringify({publish: {docsDir: "site"}}));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ publish: { docsDir: "site" } }));
   withEnv({}, () => {
-    assert.deepEqual(loadConfig(dir).publish, {docsDir: "site"});
+    assert.deepEqual(loadConfig(dir).publish, { docsDir: "site" });
   });
-  withEnv({H2_DOCS_DIR: "elsewhere"}, () => {
-    assert.deepEqual(loadConfig(dir).publish, {docsDir: "elsewhere"});
+  withEnv({ H2_DOCS_DIR: "elsewhere" }, () => {
+    assert.deepEqual(loadConfig(dir).publish, { docsDir: "elsewhere" });
   });
   // publish: {} is legal and resolves to the default docsDir.
-  writeFileSync(join(dir, "config.json"), JSON.stringify({publish: {}}));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ publish: {} }));
   withEnv({}, () => {
     assert.deepEqual(loadConfig(dir).publish, {});
     assert.equal(resolveDocsDir(loadConfig(dir)), "docs");
@@ -50,18 +53,18 @@ test("invalid publish values throw with the source and key named", () => {
   withEnv({}, () => {
     const dir = tempState();
     const path = join(dir, "config.json");
-    writeFileSync(path, JSON.stringify({publish: "docs"}));
+    writeFileSync(path, JSON.stringify({ publish: "docs" }));
     assert.throws(
       () => loadConfig(dir),
       (e: Error) => e.message.includes(path) && e.message.includes("publish"),
     );
-    writeFileSync(path, JSON.stringify({publish: {docsDir: 5}}));
+    writeFileSync(path, JSON.stringify({ publish: { docsDir: 5 } }));
     assert.throws(
       () => loadConfig(dir),
       (e: Error) => e.message.includes("publish.docsDir") && e.message.includes("5"),
     );
   });
-  withEnv({H2_DOCS_DIR: "  "}, () => {
+  withEnv({ H2_DOCS_DIR: "  " }, () => {
     assert.throws(
       () => loadConfig(tempState()),
       (e: Error) => e.message.includes("H2_DOCS_DIR"),
@@ -105,6 +108,9 @@ test("loadConfig returns the documented defaults with no file and no env", () =>
       mode: "parallel",
       wallSeconds: 900,
       piBin: "pi",
+      domain: "general",
+      seed: null,
+      tag: "",
     });
   });
 });
@@ -112,7 +118,7 @@ test("loadConfig returns the documented defaults with no file and no env", () =>
 test("a partial config.json merges over the defaults", () => {
   withEnv({}, () => {
     const dir = tempState();
-    writeFileSync(join(dir, "config.json"), JSON.stringify({k: 3, piBin: "stub-pi"}));
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ k: 3, piBin: "stub-pi" }));
     assert.deepEqual(loadConfig(dir), {
       stateDir: dir,
       channelModel: "",
@@ -121,6 +127,9 @@ test("a partial config.json merges over the defaults", () => {
       mode: "parallel",
       wallSeconds: 900,
       piBin: "stub-pi",
+      domain: "general",
+      seed: null,
+      tag: "",
     });
   });
 });
@@ -137,7 +146,7 @@ test("env overrides win over config.json and defaults", () => {
     },
     () => {
       const dir = tempState();
-      writeFileSync(join(dir, "config.json"), JSON.stringify({k: 3, mode: "parallel"}));
+      writeFileSync(join(dir, "config.json"), JSON.stringify({ k: 3, mode: "parallel" }));
       const cfg = loadConfig(dir);
       assert.equal(cfg.channelModel, "anthropic/claude-x");
       assert.equal(cfg.solverModel, "openai/gpt-y");
@@ -151,20 +160,26 @@ test("env overrides win over config.json and defaults", () => {
 
 test("invalid H2_K values throw with the variable named", () => {
   for (const bad of ["0", "-2", "abc", "2.5", ""]) {
-    withEnv({H2_K: bad}, () => {
-      assert.throws(() => loadConfig(tempState()), (e: Error) => {
-        return e.message.includes("H2_K") && e.message.includes(JSON.stringify(bad));
-      });
+    withEnv({ H2_K: bad }, () => {
+      assert.throws(
+        () => loadConfig(tempState()),
+        (e: Error) => {
+          return e.message.includes("H2_K") && e.message.includes(JSON.stringify(bad));
+        },
+      );
     });
   }
 });
 
 test("invalid H2_MODE and H2_WALL_SECONDS values throw with the variable named", () => {
-  withEnv({H2_MODE: "both"}, () => {
-    assert.throws(() => loadConfig(tempState()), (e: Error) => e.message.includes("H2_MODE"));
+  withEnv({ H2_MODE: "both" }, () => {
+    assert.throws(
+      () => loadConfig(tempState()),
+      (e: Error) => e.message.includes("H2_MODE"),
+    );
   });
   for (const bad of ["0", "-1", "abc"]) {
-    withEnv({H2_WALL_SECONDS: bad}, () => {
+    withEnv({ H2_WALL_SECONDS: bad }, () => {
       assert.throws(
         () => loadConfig(tempState()),
         (e: Error) => e.message.includes("H2_WALL_SECONDS"),
@@ -177,16 +192,57 @@ test("invalid config.json values throw with the file and key named", () => {
   withEnv({}, () => {
     const dir = tempState();
     const path = join(dir, "config.json");
-    writeFileSync(path, JSON.stringify({k: 0}));
+    writeFileSync(path, JSON.stringify({ k: 0 }));
     assert.throws(
       () => loadConfig(dir),
       (e: Error) => e.message.includes(path) && e.message.includes("k"),
     );
-    writeFileSync(path, JSON.stringify({mode: "both"}));
-    assert.throws(() => loadConfig(dir), (e: Error) => e.message.includes("mode"));
+    writeFileSync(path, JSON.stringify({ mode: "both" }));
+    assert.throws(
+      () => loadConfig(dir),
+      (e: Error) => e.message.includes("mode"),
+    );
     writeFileSync(path, "{nope");
-    assert.throws(() => loadConfig(dir), (e: Error) => e.message.includes("not valid JSON"));
+    assert.throws(
+      () => loadConfig(dir),
+      (e: Error) => e.message.includes("not valid JSON"),
+    );
     writeFileSync(path, "[]");
-    assert.throws(() => loadConfig(dir), (e: Error) => e.message.includes("one JSON object"));
+    assert.throws(
+      () => loadConfig(dir),
+      (e: Error) => e.message.includes("one JSON object"),
+    );
   });
+});
+
+test("hardening: k is capped, docsDir cannot traverse, child env is allowlisted", async () => {
+  withEnv({ H2_K: "999" }, () => {
+    assert.throws(() => loadConfig(tempState()), /H2_K/);
+  });
+  withEnv({}, () => {
+    const dir = tempState();
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ k: 999 }));
+    assert.throws(() => loadConfig(dir), /k/);
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ publish: { docsDir: "../out" } }));
+    assert.throws(() => loadConfig(dir), /publish\.docsDir/);
+  });
+  withEnv({ H2_DOCS_DIR: "../../etc" }, () => {
+    assert.throws(() => loadConfig(tempState()), /H2_DOCS_DIR/);
+  });
+  const { scrubEnv } = await import("../src/config.ts");
+  const env = scrubEnv(
+    {
+      PATH: "/bin",
+      HOME: "/home/u",
+      GITHUB_TOKEN: "ghp_secret",
+      OPENAI_API_KEY: "sk-x",
+      CUSTOM_SECRET: "nope",
+    },
+    { keep: ["OPENAI_API_KEY"] },
+  );
+  assert.equal(env["PATH"], "/bin");
+  assert.equal(env["HOME"], "/home/u");
+  assert.equal(env["OPENAI_API_KEY"], "sk-x");
+  assert.equal(env["GITHUB_TOKEN"], undefined);
+  assert.equal(env["CUSTOM_SECRET"], undefined);
 });

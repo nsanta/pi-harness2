@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { callChannel } from "./channel.ts";
 import { isRecord } from "./runner.ts";
 import { buildReflectMission, REFLECT_SYSTEM } from "./prompts.ts";
-import { fingerprint, readTree, writeTree } from "./tree.ts";
+import { fingerprint, PI_SURFACE, readTree, writeTree } from "./tree.ts";
 import type { ChannelReply, Tree } from "./types.ts";
 
 /** One library entry record, as stored in library/<taskSlug>/entry.json. */
@@ -67,7 +67,7 @@ export class Library {
   /** Store one adopted harness plus its lessons. Overwrites an existing slug atomically:
    * everything is written into a staging directory that is renamed into place, with the
    * previous entry moved aside first and restored if the rename fails. */
-  add(entry: {taskSlug: string; tree: Tree; lessons: string; summary: string}): LessonEntry {
+  add(entry: { taskSlug: string; tree: Tree; lessons: string; summary: string }): LessonEntry {
     const slug = slugify(entry.taskSlug);
     const rec: LessonEntry = {
       taskSlug: slug,
@@ -75,10 +75,10 @@ export class Library {
       fingerprint: fingerprint(entry.tree),
       created: new Date().toISOString(),
     };
-    mkdirSync(this.dir, {recursive: true});
+    mkdirSync(this.dir, { recursive: true });
     const tag = `${Date.now()}-${stagingCounter++}`;
     const staging = join(this.dir, `.staging-${slug}-${tag}`);
-    writeTree(entry.tree, join(staging, "harness"));
+    writeTree(PI_SURFACE, entry.tree, join(staging, "harness"), { stubs: false });
     writeFileSync(join(staging, "lessons.md"), entry.lessons, "utf8");
     writeFileSync(join(staging, "entry.json"), `${JSON.stringify(rec, null, 2)}\n`, "utf8");
     const target = this.entryDir(slug);
@@ -91,7 +91,7 @@ export class Library {
       if (hadOld) renameSync(retired, target);
       throw e;
     }
-    if (hadOld) rmSync(retired, {recursive: true, force: true});
+    if (hadOld) rmSync(retired, { recursive: true, force: true });
     return rec;
   }
 
@@ -100,7 +100,7 @@ export class Library {
   treeOf(taskSlug: string): Tree | null {
     const target = this.entryDir(slugify(taskSlug));
     if (!existsSync(join(target, "entry.json"))) return null;
-    return readTree(join(target, "harness"));
+    return readTree(PI_SURFACE, join(target, "harness"));
   }
 
   /** The lessons.md content of one entry; null when the entry does not exist. */
@@ -141,7 +141,11 @@ export class Library {
   /** Keep only the listed slugs: delete every entry NOT in the list, return what remains. */
   retain(slugs: string[]): string[] {
     const keep = new Set(slugs.map(slugify));
-    return this.forget(this.entries().map((e) => e.taskSlug).filter((s) => !keep.has(s)));
+    return this.forget(
+      this.entries()
+        .map((e) => e.taskSlug)
+        .filter((s) => !keep.has(s)),
+    );
   }
 
   /** Delete the listed entries (unknown ones are ignored); return the remaining slugs.
@@ -150,7 +154,7 @@ export class Library {
   forget(slugs: string[]): string[] {
     for (const raw of slugs) {
       const target = this.entryDir(slugify(raw));
-      if (existsSync(target)) rmSync(target, {recursive: true, force: true});
+      if (existsSync(target)) rmSync(target, { recursive: true, force: true });
     }
     return this.entries().map((e) => e.taskSlug);
   }
@@ -158,8 +162,10 @@ export class Library {
   /** Rewrite library/index.md from disk: one "- <taskSlug>: <summary>" line per entry,
    * slug-sorted. Returns the written text ("" for an empty library). */
   rebuildIndex(): string {
-    mkdirSync(this.dir, {recursive: true});
-    const body = this.entries().map((e) => `- ${e.taskSlug}: ${e.summary}`).join("\n");
+    mkdirSync(this.dir, { recursive: true });
+    const body = this.entries()
+      .map((e) => `- ${e.taskSlug}: ${e.summary}`)
+      .join("\n");
     const text = body ? `${body}\n` : "";
     writeFileSync(join(this.dir, "index.md"), text, "utf8");
     return text;

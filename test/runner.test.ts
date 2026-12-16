@@ -174,8 +174,10 @@ test("renderTrajectory falls back when nothing parses", () => {
   const dir = tempDir("h2-traj-bad-");
   const p = join(dir, "stream.jsonl");
   writeFileSync(p, "hello\nworld\n");
-  assert.equal(renderTrajectory(p, { obsTrunc: 10, maxChars: 100, argsTrunc: 10 }),
-    "(no parseable events in trajectory)");
+  assert.equal(
+    renderTrajectory(p, { obsTrunc: 10, maxChars: 100, argsTrunc: 10 }),
+    "(no parseable events in trajectory)",
+  );
 });
 
 test("runProbe captures the stub stream offline and returns the probe artifacts", { skip: stubSkip }, async () => {

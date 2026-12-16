@@ -11,9 +11,11 @@
  */
 
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { PI_SURFACE } from "./tree.ts";
+import { providerKeys, scrubEnv } from "./config.ts";
+import { killTree, readFileCapped } from "./process.ts";
+import { normalizeRel, PI_SURFACE } from "./tree.ts";
 import type { ProbeResult, SurfaceSpec, TrajectoryOptions, Tree } from "./types.ts";
 
 export interface PiLaunchOptions {
@@ -62,9 +64,10 @@ export function piLaunchArgv(opts: PiLaunchOptions): string[] {
 export function stageWorkspace(tree: Tree, surface: SurfaceSpec, dest: string): void {
   for (const [rel, content] of Object.entries(tree)) {
     if (content === "") continue;
-    const target = rel.startsWith(`${surface.skillDir}/`)
-      ? join(dest, ".agents", rel)
-      : join(dest, ...rel.split("/"));
+    const safeRel = normalizeRel(rel);
+    const target = safeRel.startsWith(`${surface.skillDir}/`)
+      ? join(dest, ".agents", ...safeRel.split("/"))
+      : join(dest, ...safeRel.split("/"));
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content, "utf8");
   }
@@ -73,6 +76,8 @@ export function stageWorkspace(tree: Tree, surface: SurfaceSpec, dest: string): 
 export interface RunProbeOptions extends PiLaunchOptions {
   /** Wall budget in seconds; the child is SIGTERMed (then SIGKILLed) when it elapses. */
   wallSeconds?: number;
+  /** Optional cancellation signal: aborts the probe with the same kill escalation. */
+  signal?: AbortSignal;
 }
 
 /** Run one headless probe with cwd=workspace, streaming the child's stdout into
@@ -88,18 +93,27 @@ export function runProbe(opts: RunProbeOptions): Promise<ProbeResult> {
   return new Promise((resolve) => {
     const out = openSync(streamPath, "w");
     const err = openSync(join(runDir, "stderr.log"), "w");
-    const child = spawn(bin, args, { cwd: opts.workspace, stdio: ["ignore", out, err] });
+    // Allowlisted env: a probe executes model-authored scripts/skills, so it must not
+    // inherit arbitrary host secrets. Provider credentials for its model are kept.
+    const env = scrubEnv(undefined, { keep: providerKeys(opts.model) });
+    const child = spawn(bin, args, {
+      cwd: opts.workspace,
+      env,
+      stdio: ["ignore", out, err],
+      detached: process.platform !== "win32",
+    });
     let settled = false;
-    let grace: ReturnType<typeof setTimeout> | undefined;
-    const wall = setTimeout(() => {
-      child.kill("SIGTERM");
-      grace = setTimeout(() => child.kill("SIGKILL"), 5000);
-    }, wallSeconds * 1000);
+    const wall = setTimeout(() => killTree(child), wallSeconds * 1000);
+    const onAbort = (): void => killTree(child);
+    if (opts.signal) {
+      if (opts.signal.aborted) onAbort();
+      else opts.signal.addEventListener("abort", onAbort, { once: true });
+    }
     const finish = (exitCode: number | null): void => {
       if (settled) return;
       settled = true;
       clearTimeout(wall);
-      if (grace !== undefined) clearTimeout(grace);
+      opts.signal?.removeEventListener("abort", onAbort);
       closeSync(out);
       closeSync(err);
       resolve({ runDir, streamPath, exitCode });
@@ -114,6 +128,7 @@ const TRUNC_FMT = "…(+{n} chars — render truncation)";
 /** The grammar's clip: NUL-stripped text cut to n characters with a suffix naming the
  * drop; n <= 0 disables clipping. Exported for reuse across renderers. */
 export function clip(text: string, n: number): string {
+  // eslint-disable-next-line no-control-regex -- intentional NUL strip (grammar clip contract)
   const s = (text ?? "").replace(/\x00/g, "");
   if (n <= 0 || s.length <= n) return s;
   return s.slice(0, n) + TRUNC_FMT.replace("{n}", String(s.length - n));
@@ -150,13 +165,13 @@ function resultText(result: unknown): string {
 /** Render pi's `--mode json` JSONL event stream into the shared grammar. The session
  * header carries no grammar line. Parsing is defensive because the event schema can vary
  * across pi versions; input with no parseable events renders as a single fallback line. */
+/** Upper bound on the bytes read from a probe's JSONL stream: a runaway tool output can
+ * produce a huge file, and the renderer only needs a bounded window anyway. */
+const STREAM_READ_CAP_BYTES = 64 * 1024 * 1024;
+
 export function renderTrajectory(streamPath: string, opts: TrajectoryOptions): string {
-  let raw: string;
-  try {
-    raw = readFileSync(streamPath, "utf8");
-  } catch (e) {
-    return `(failed to read trajectory: ${String(e)})`;
-  }
+  const raw = readFileCapped(streamPath, STREAM_READ_CAP_BYTES);
+  if (raw === null) return `(failed to read trajectory: unable to read ${streamPath})`;
   const lines: string[] = [];
   for (const ln of raw.split("\n")) {
     const line = ln.trim();

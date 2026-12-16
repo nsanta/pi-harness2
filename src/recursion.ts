@@ -57,7 +57,7 @@ export interface ModeResult {
   taskSlug: string;
   stages: Stage[];
   finalTree: Tree | null;
-  best: {label: string; score: number} | null;
+  best: { label: string; score: number } | null;
   deliverable: string;
   fellBack: string[];
 }
@@ -70,6 +70,7 @@ export type RunProbeDep = (opts: {
   runId: string;
   model: string;
   piBin?: string;
+  signal?: AbortSignal;
 }) => Promise<ProbeResult>;
 
 /** Everything the engine needs from the outside. `reflect` is a fifth, optional-in-spirit
@@ -84,7 +85,7 @@ export interface RecursionDeps {
 }
 
 function defaultDeps(): RecursionDeps {
-  return {propose, compose, runProbe, judge, reflect};
+  return { propose, compose, runProbe, judge, reflect };
 }
 
 /** One mode run's input. stateDir is explicit (G4 wires the <cwd>/.harness2 default). */
@@ -94,6 +95,8 @@ export interface RunInput {
   /** Archive grouping slug (runs/<taskSlug>/<runId>); defaults to slugify(task). Tasks
    * with the same slug share the slug directory; each run keeps its own <runId> subdir. */
   taskSlug?: string;
+  /** Archived run id, recorded on every ledger row for audit attribution. */
+  runId?: string;
   /** Slots per lens (parallel) or steps (sequential). */
   k: number;
   /** The tree every proposal starts from. */
@@ -103,11 +106,13 @@ export interface RunInput {
   /** State root: ledger.jsonl, archived runs, and the library live beneath it. */
   stateDir: string;
   /** Model pattern for channel calls (and probes' --model). */
-  models: {channel: string};
+  models: { channel: string };
   /** Wall budget per channel call, in seconds. */
   wallSeconds: number;
   /** pi binary override, passed through everywhere. */
   piBin?: string;
+  /** Optional cancellation signal propagated to probe children. */
+  signal?: AbortSignal;
   /** Dependency overrides; each defaults to the real implementation. */
   deps?: Partial<RecursionDeps>;
 }
@@ -116,7 +121,7 @@ export interface RunInput {
  * that file to the lens-threading change only, so the semantics are replicated here):
  * non-empty values set, "" deletes. */
 function applyEdits(base: Tree, edits: Tree): Tree {
-  const merged: Tree = {...base};
+  const merged: Tree = { ...base };
   for (const [rel, content] of Object.entries(edits)) {
     if (content === "") delete merged[rel];
     else merged[rel] = content;
@@ -135,12 +140,12 @@ function stage(
   costUsd: number,
   detail: string,
 ): Stage {
-  return {name, ok, attempts, costUsd, detail};
+  return { name, ok, attempts, costUsd, detail };
 }
 
-function proposerAudit(e: unknown): {attempts: number; costUsd: number} {
-  if (e instanceof ProposerError) return {attempts: e.attempts, costUsd: e.costUsd};
-  return {attempts: 0, costUsd: 0};
+function proposerAudit(e: unknown): { attempts: number; costUsd: number } {
+  if (e instanceof ProposerError) return { attempts: e.attempts, costUsd: e.costUsd };
+  return { attempts: 0, costUsd: 0 };
 }
 
 /** Append one JSON line per stage to <stateDir>/ledger.jsonl. The ledger itself stays
@@ -150,15 +155,17 @@ function appendLedger(
   mode: string,
   k: number,
   taskSlug: string,
+  runId: string,
   stages: Stage[],
 ): void {
-  mkdirSync(stateDir, {recursive: true});
+  mkdirSync(stateDir, { recursive: true });
   for (const s of stages) {
     const row = {
       ts: new Date().toISOString(),
       mode,
       k,
       taskSlug,
+      runId,
       stage: s.name,
       ok: s.ok,
       attempts: s.attempts,
@@ -169,7 +176,7 @@ function appendLedger(
   }
 }
 
-const PROBE_RENDER: TrajectoryOptions = {obsTrunc: 50000, maxChars: 100000, argsTrunc: 4000};
+const PROBE_RENDER: TrajectoryOptions = { obsTrunc: 50000, maxChars: 100000, argsTrunc: 4000 };
 
 export interface ProbeOutcome {
   trajectory: string;
@@ -191,6 +198,7 @@ export async function probe(
     model: string;
     piBin?: string;
     stateDir?: string;
+    signal?: AbortSignal;
     runProbe: RunProbeDep;
   },
   tree: Tree,
@@ -200,7 +208,7 @@ export async function probe(
   try {
     stageWorkspace(tree, PI_SURFACE, ws);
     const tasksDir = join(ws, "tasks");
-    mkdirSync(tasksDir, {recursive: true});
+    mkdirSync(tasksDir, { recursive: true });
     const promptPath = join(tasksDir, `${runId}.md`);
     writeFileSync(promptPath, input.task, "utf8");
     const res = await input.runProbe({
@@ -209,18 +217,19 @@ export async function probe(
       runId,
       model: input.model,
       piBin: input.piBin,
+      signal: input.signal,
     });
     const trajectory = renderTrajectory(res.streamPath, PROBE_RENDER);
     const deliverable = extractLastAssistantText(res.streamPath);
     if (input.stateDir) {
       const archive = join(input.stateDir, "runs", input.taskSlug ?? slugify(input.task), runId);
-      mkdirSync(archive, {recursive: true});
+      mkdirSync(archive, { recursive: true });
       if (existsSync(res.streamPath)) copyFileSync(res.streamPath, join(archive, "stream.jsonl"));
       writeFileSync(join(archive, "trajectory.md"), trajectory, "utf8");
     }
-    return {trajectory, deliverable, streamPath: res.streamPath, exitCode: res.exitCode};
+    return { trajectory, deliverable, streamPath: res.streamPath, exitCode: res.exitCode };
   } finally {
-    rmSync(ws, {recursive: true, force: true});
+    rmSync(ws, { recursive: true, force: true });
   }
 }
 
@@ -298,9 +307,10 @@ async function reflectAndStore(
 /** WIDTH: k general + k domain candidates from shared evidence, one composition over the
  * graded ones. ok requires at least one judged candidate AND a successful compose. */
 export async function runParallel(input: RunInput): Promise<ModeResult> {
-  const deps: RecursionDeps = {...defaultDeps(), ...input.deps};
-  const {task, k, baseTree, stateDir, models, wallSeconds, piBin} = input;
+  const deps: RecursionDeps = { ...defaultDeps(), ...input.deps };
+  const { task, k, baseTree, stateDir, models, wallSeconds, piBin } = input;
   const taskSlug = input.taskSlug ?? slugify(task);
+  const runIdForLedger = input.runId ?? "";
   const stages: Stage[] = [];
   const fellBack: string[] = [];
   const candidates: Candidate[] = [];
@@ -317,7 +327,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
       const p = await deps.propose({
         task,
         baseTree,
-        candidates: input.experience ? [{label: "experience", trajectory: input.experience}] : [],
+        candidates: input.experience ? [{ label: "experience", trajectory: input.experience }] : [],
         lens: variant,
         model: models.channel,
         wallSeconds,
@@ -327,7 +337,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
       proposedEdits = p.edits;
       candidateTree = applyEdits(baseTree, p.edits);
     } catch (e) {
-      const {attempts, costUsd} = proposerAudit(e);
+      const { attempts, costUsd } = proposerAudit(e);
       stages.push(stage(`propose-${name}`, false, attempts, costUsd, errText(e)));
       fellBack.push(name);
       continue;
@@ -335,7 +345,15 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
     let outcome: ProbeOutcome;
     try {
       outcome = await probe(
-        {task, taskSlug, model: models.channel, piBin, stateDir, runProbe: deps.runProbe},
+        {
+          task,
+          taskSlug,
+          model: models.channel,
+          piBin,
+          stateDir,
+          signal: input.signal,
+          runProbe: deps.runProbe,
+        },
         candidateTree,
         runId,
       );
@@ -383,12 +401,20 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
   const top = orderGradedFirst(byScore, isGraded).filter(isGraded);
   let finalTree: Tree | null = null;
   if (top.length > 0) {
-    const ids = anonIds(top.length);
+    // Assign anonymous labels in a stable order INDEPENDENT of score (by internal slot
+    // name), so the composer cannot read the ranking from the label order. The best
+    // candidate is still computed from the score-sorted `top`.
+    const ordered = [...top].sort((a, b) => a.name.localeCompare(b.name));
+    const ids = anonIds(ordered.length);
     try {
       const comp = await deps.compose({
         task,
         baseTree,
-        candidates: top.map((c, i) => ({label: ids[i]!, edits: c.edits, trajectory: c.trajectory})),
+        candidates: ordered.map((c, i) => ({
+          label: ids[i]!,
+          edits: c.edits,
+          trajectory: c.trajectory,
+        })),
         experience: input.experience,
         model: models.channel,
         wallSeconds,
@@ -397,7 +423,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
       stages.push(stage("compose", true, comp.attempts, comp.costUsd, comp.notes));
       finalTree = comp.tree;
     } catch (e) {
-      const {attempts, costUsd} = proposerAudit(e);
+      const { attempts, costUsd } = proposerAudit(e);
       stages.push(stage("compose", false, attempts, costUsd, errText(e)));
       fellBack.push("compose");
     }
@@ -410,16 +436,15 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
     taskSlug,
     stages,
     finalTree,
-    best: best ? {label: best.name, score: best.judgement.score} : null,
+    best: best ? { label: best.name, score: best.judgement.score } : null,
     deliverable: best?.deliverable ?? "",
     fellBack,
   };
-  const bestEvidence: BestEvidence | null =
-    best
-      ? {runId: best.runId, verdict: best.judgement.verdict, score: best.judgement.score}
-      : null;
+  const bestEvidence: BestEvidence | null = best
+    ? { runId: best.runId, verdict: best.judgement.verdict, score: best.judgement.score }
+    : null;
   await reflectAndStore(input, deps, result, best?.trajectory ?? "", bestEvidence);
-  appendLedger(stateDir, "parallel", k, taskSlug, result.stages);
+  appendLedger(stateDir, "parallel", k, taskSlug, runIdForLedger, result.stages);
   return result;
 }
 
@@ -430,12 +455,13 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
  * unjudged base; comparison is strict (>). ok means at least one judged candidate was
  * adopted. */
 export async function runSequential(input: RunInput): Promise<ModeResult> {
-  const deps: RecursionDeps = {...defaultDeps(), ...input.deps};
-  const {task, k, baseTree, stateDir, models, wallSeconds, piBin} = input;
+  const deps: RecursionDeps = { ...defaultDeps(), ...input.deps };
+  const { task, k, baseTree, stateDir, models, wallSeconds, piBin } = input;
   const taskSlug = input.taskSlug ?? slugify(task);
+  const runIdForLedger = input.runId ?? "";
   const stages: Stage[] = [];
   const fellBack: string[] = [];
-  let current: Tree = {...baseTree};
+  let current: Tree = { ...baseTree };
   let priorBest: {
     label: string;
     score: number;
@@ -453,7 +479,7 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
       const p = await deps.propose({
         task,
         baseTree: current,
-        candidates: priorBest ? [{label: "previous-best", trajectory: priorBest.trajectory}] : [],
+        candidates: priorBest ? [{ label: "previous-best", trajectory: priorBest.trajectory }] : [],
         lens,
         model: models.channel,
         wallSeconds,
@@ -462,7 +488,7 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
       stages.push(stage(`${name}-propose`, true, p.attempts, p.costUsd, p.notes));
       candidateTree = applyEdits(current, p.edits);
     } catch (e) {
-      const {attempts, costUsd} = proposerAudit(e);
+      const { attempts, costUsd } = proposerAudit(e);
       stages.push(stage(`${name}-propose`, false, attempts, costUsd, errText(e)));
       fellBack.push(`${name}:${lens}`);
       continue;
@@ -470,7 +496,15 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
     let outcome: ProbeOutcome;
     try {
       outcome = await probe(
-        {task, taskSlug, model: models.channel, piBin, stateDir, runProbe: deps.runProbe},
+        {
+          task,
+          taskSlug,
+          model: models.channel,
+          piBin,
+          stateDir,
+          signal: input.signal,
+          runProbe: deps.runProbe,
+        },
         candidateTree,
         runId,
       );
@@ -524,16 +558,16 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
     taskSlug,
     stages,
     finalTree: current,
-    best: priorBest ? {label: priorBest.label, score: priorBest.score} : null,
+    best: priorBest ? { label: priorBest.label, score: priorBest.score } : null,
     deliverable: priorBest?.deliverable ?? "",
     fellBack,
   };
   const bestEvidence: BestEvidence | null =
     priorBest === null
       ? null
-      : {runId: priorBest.runId, verdict: priorBest.verdict, score: priorBest.score};
+      : { runId: priorBest.runId, verdict: priorBest.verdict, score: priorBest.score };
   await reflectAndStore(input, deps, result, priorBest?.trajectory ?? "", bestEvidence);
-  appendLedger(stateDir, "sequential", k, taskSlug, result.stages);
+  appendLedger(stateDir, "sequential", k, taskSlug, runIdForLedger, result.stages);
   return result;
 }
 

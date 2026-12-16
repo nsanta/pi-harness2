@@ -79,8 +79,17 @@ test("propose feeds surface violations back through the retry system prompt", as
 });
 
 test("compose merges onto base: overrides, deletions, and validates the merged tree", async () => {
-  const baseTree: Tree = { "a.md": "one", "b.md": "two", "c.md": "three" };
-  const candidateEdits: Tree = { "a.md": "one!", "b.md": "", "d.md": "four" };
+  // On-surface keys throughout: guardrails.md overrides, scripts/b.py deleted, tool.py added.
+  const baseTree: Tree = {
+    "guardrails.md": "one",
+    "systemprompt.md": "two",
+    "scripts/b.py": "three",
+  };
+  const candidateEdits: Tree = {
+    "guardrails.md": "one!",
+    "scripts/b.py": "",
+    "scripts/d.py": "four",
+  };
   const channel = fakeChannel([jsonReply(candidateEdits)]);
   const res = await compose({
     ...INPUT,
@@ -88,7 +97,11 @@ test("compose merges onto base: overrides, deletions, and validates the merged t
     candidates: [{ label: "cand-1", edits: candidateEdits, trajectory: "one run" }],
     channel,
   });
-  assert.deepEqual(res.tree, { "a.md": "one!", "c.md": "three", "d.md": "four" });
+  assert.deepEqual(res.tree, {
+    "guardrails.md": "one!",
+    "systemprompt.md": "two",
+    "scripts/d.py": "four",
+  });
   assert.equal(res.attempts, 1);
 });
 

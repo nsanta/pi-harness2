@@ -36,7 +36,7 @@ function changedLine(rel: string, before: Tree, after: Tree): string {
 }
 
 export function renderRunReport(input: RunReportInput): string {
-  const {runId, mode, k, stages, result, task} = input;
+  const { runId, mode, k, stages, result, task } = input;
   const total = stages.reduce((sum, s) => sum + s.costUsd, 0);
   const outcome = result.ok ? "ok" : "fell back";
   const out: string[] = [

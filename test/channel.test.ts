@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { callChannel, parsePiJson } from "../src/channel.ts";
@@ -27,27 +30,30 @@ test("callChannel parses the stub assistant JSON and reports cost", { skip: stub
 });
 
 test("callChannel retries once on a failing channel and reports attempts", { skip: stubSkip }, async () => {
-  process.env.STUB_PI_FAIL = "1";
+  const dir = mkdtempSync(join(tmpdir(), "h2-failbin-"));
+  const failBin = join(dir, "fail-pi.mjs");
+  writeFileSync(failBin, "#!/usr/bin/env node\nprocess.exit(3);\n");
+  chmodSync(failBin, 0o755);
   try {
     const reply = await callChannel({
       mission: "m",
       system: "s",
       model: "m",
       wallSeconds: 10,
-      piBin: STUB,
+      piBin: failBin,
     });
     assert.equal(reply.ok, false);
     assert.equal(reply.attempts, 2);
     assert.equal(reply.text, "");
     assert.equal(reply.raw, "");
   } finally {
-    delete process.env.STUB_PI_FAIL;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("parsePiJson extracts fenced, prose-wrapped and nested JSON, rejects garbage", () => {
   assert.equal(parsePiJson('```json\n{"a": 1}\n```'), '{"a": 1}');
-  assert.equal(parsePiJson("Sure \u2014 here it is: {\"a\": 1} hope that helps"), '{"a": 1}');
+  assert.equal(parsePiJson('Sure \u2014 here it is: {"a": 1} hope that helps'), '{"a": 1}');
   assert.equal(parsePiJson('{"a": {"b": [1, 2]}}'), '{"a": {"b": [1, 2]}}');
   assert.equal(parsePiJson("no structured answer here"), null);
   assert.equal(parsePiJson('{"a": 1'), null);

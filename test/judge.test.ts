@@ -8,10 +8,7 @@ import { extractLastAssistantText, judge } from "../src/judge.ts";
 import type { ChannelReply } from "../src/types.ts";
 
 /** An offline channel: records the calls and always returns `reply`. */
-function fakeChannel(
-  reply: ChannelReply,
-  calls: CallChannelOptions[] = [],
-): typeof callChannel {
+function fakeChannel(reply: ChannelReply, calls: CallChannelOptions[] = []): typeof callChannel {
   return async (opts: CallChannelOptions): Promise<ChannelReply> => {
     calls.push(opts);
     return reply;
@@ -19,7 +16,7 @@ function fakeChannel(
 }
 
 function okReply(text: string, costUsd = 0.02): ChannelReply {
-  return {ok: true, text, costUsd, raw: "x", attempts: 1};
+  return { ok: true, text, costUsd, raw: "x", attempts: 1 };
 }
 
 const BASE = {
@@ -32,7 +29,7 @@ const BASE = {
 
 test("judge maps a valid verdict reply onto the judgement, cost included", async () => {
   const calls: CallChannelOptions[] = [];
-  const verdict = {verdict: "pass", score: 0.9, evidence: ["[ASSISTANT] done"], notes: "works"};
+  const verdict = { verdict: "pass", score: 0.9, evidence: ["[ASSISTANT] done"], notes: "works" };
   const j = await judge({
     ...BASE,
     channel: fakeChannel(okReply(JSON.stringify(verdict), 0.03), calls),
@@ -55,13 +52,13 @@ test("judge maps a valid verdict reply onto the judgement, cost included", async
 test("judge folds an optional rubric into the mission", async () => {
   const calls: CallChannelOptions[] = [];
   const failReply = okReply('{"verdict":"fail","score":0.1,"evidence":[],"notes":"x"}');
-  await judge({...BASE, rubric: "every row totals", channel: fakeChannel(failReply, calls)});
+  await judge({ ...BASE, rubric: "every row totals", channel: fakeChannel(failReply, calls) });
   assert.ok(calls[0]!.mission.includes("# THE RUBRIC"));
   assert.ok(calls[0]!.mission.includes("every row totals"));
 });
 
 test("a malformed reply is unavailable, never fail, and never a cached zero", async () => {
-  const garbage = await judge({...BASE, channel: fakeChannel(okReply("not json at all"))});
+  const garbage = await judge({ ...BASE, channel: fakeChannel(okReply("not json at all")) });
   assert.equal(garbage.verdict, "unavailable");
   assert.equal(garbage.score, 0);
   assert.notEqual(garbage.verdict, "fail");
@@ -83,7 +80,7 @@ test("a malformed reply is unavailable, never fail, and never a cached zero", as
 test("a failed channel is unavailable and still reports its cost", async () => {
   const j = await judge({
     ...BASE,
-    channel: fakeChannel({ok: false, text: "", costUsd: 0.07, raw: "", attempts: 2}),
+    channel: fakeChannel({ ok: false, text: "", costUsd: 0.07, raw: "", attempts: 2 }),
   });
   assert.equal(j.verdict, "unavailable");
   assert.equal(j.score, 0);
@@ -113,20 +110,20 @@ test("extractLastAssistantText returns the last assistant message_end text", () 
       [
         JSON.stringify({
           type: "message_end",
-          message: {role: "user", content: [{type: "text", text: "go"}]},
+          message: { role: "user", content: [{ type: "text", text: "go" }] },
         }),
-        JSON.stringify({type: "tool_execution_start", toolName: "bash", args: {cmd: "ls"}}),
+        JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { cmd: "ls" } }),
         JSON.stringify({
           type: "message_end",
-          message: {role: "assistant", content: [{type: "text", text: "first"}]},
+          message: { role: "assistant", content: [{ type: "text", text: "first" }] },
         }),
         JSON.stringify({
           type: "message_end",
           message: {
             role: "assistant",
             content: [
-              {type: "text", text: "second"},
-              {type: "text", text: " part"},
+              { type: "text", text: "second" },
+              { type: "text", text: " part" },
             ],
           },
         }),
@@ -137,7 +134,7 @@ test("extractLastAssistantText returns the last assistant message_end text", () 
     );
     assert.equal(extractLastAssistantText(p), "second\n part");
   } finally {
-    rmSync(dir, {recursive: true, force: true});
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -147,12 +144,12 @@ test("extractLastAssistantText returns empty for a missing or assistant-less str
     const p = join(dir, "empty.jsonl");
     writeFileSync(
       p,
-      `${JSON.stringify({type: "message_end", message: {role: "user", content: "hi"}})}\n`,
+      `${JSON.stringify({ type: "message_end", message: { role: "user", content: "hi" } })}\n`,
       "utf8",
     );
     assert.equal(extractLastAssistantText(p), "");
     assert.equal(extractLastAssistantText(join(dir, "missing.jsonl")), "");
   } finally {
-    rmSync(dir, {recursive: true, force: true});
+    rmSync(dir, { recursive: true, force: true });
   }
 });

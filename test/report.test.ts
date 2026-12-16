@@ -5,8 +5,14 @@ import type { ModeResult, Stage } from "../src/recursion.ts";
 import type { Tree } from "../src/types.ts";
 
 const STAGES: Stage[] = [
-  {name: "propose-general-1", ok: true, attempts: 1, costUsd: 0.0123, detail: "notes | here"},
-  {name: "judge-general-1", ok: false, attempts: 1, costUsd: 0, detail: "unavailable\nafter retry"},
+  { name: "propose-general-1", ok: true, attempts: 1, costUsd: 0.0123, detail: "notes | here" },
+  {
+    name: "judge-general-1",
+    ok: false,
+    attempts: 1,
+    costUsd: 0,
+    detail: "unavailable\nafter retry",
+  },
 ];
 
 const RESULT: ModeResult = {
@@ -14,13 +20,13 @@ const RESULT: ModeResult = {
   mode: "parallel",
   k: 1,
   stages: STAGES,
-  finalTree: {"guardrails.md": "xy", "skills/README.md": "z", "systemprompt.md": "abc"},
-  best: {label: "general-1", score: 8},
+  finalTree: { "guardrails.md": "xy", "skills/README.md": "z", "systemprompt.md": "abc" },
+  best: { label: "general-1", score: 8 },
   deliverable: "did the thing",
   fellBack: ["domain-1"],
 };
 
-const BASE: Tree = {"systemprompt.md": "ab", "guardrails.md": "xy", "obsolete.md": "gone"};
+const BASE: Tree = { "systemprompt.md": "ab", "guardrails.md": "xy", "obsolete.md": "gone" };
 
 const INPUT = {
   runId: "r-20251020-cafe",
@@ -64,12 +70,12 @@ test("renderRunReport is a deterministic markdown document", () => {
     "- systemprompt.md: modified: 2 -> 3 chars",
     "",
   ].join("\n");
-  assert.equal(renderRunReport({...INPUT, baseTree: BASE}), expected);
+  assert.equal(renderRunReport({ ...INPUT, baseTree: BASE }), expected);
 });
 
 test("renderRunReport is stable across calls (no timestamps, no ordering drift)", () => {
-  const a = renderRunReport({...INPUT, baseTree: BASE});
-  const b = renderRunReport({...INPUT, baseTree: BASE});
+  const a = renderRunReport({ ...INPUT, baseTree: BASE });
+  const b = renderRunReport({ ...INPUT, baseTree: BASE });
   assert.equal(a, b);
 });
 
@@ -82,7 +88,7 @@ test("the changed-files section is skipped when no base tree is derivable", () =
 test("a run without a final tree or best candidate reports it honestly", () => {
   const report = renderRunReport({
     ...INPUT,
-    result: {...RESULT, ok: false, finalTree: null, best: null, fellBack: []},
+    result: { ...RESULT, ok: false, finalTree: null, best: null, fellBack: [] },
   });
   assert.ok(report.includes("**Outcome:** fell back"));
   assert.ok(report.includes("**Best:** none"));

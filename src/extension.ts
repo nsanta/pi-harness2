@@ -12,23 +12,27 @@
 
 import { randomBytes } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   CONFIG_DEFAULTS,
   DEFAULT_STATE_DIR,
   loadConfig,
+  MAX_K,
   resolveDocsDir,
   type HarnessConfig,
 } from "./config.ts";
+import { writeFileAtomic } from "./process.ts";
 import { Library, slugify } from "./library.ts";
 import { renderRunReport } from "./report.ts";
 import { runMode as runModeReal, type ModeResult, type Stage } from "./recursion.ts";
@@ -36,8 +40,10 @@ import { clip } from "./runner.ts";
 import {
   diffTrees,
   normalizeRel,
-  readTree as readTreeReal,
-  writeTree as writeTreeReal,
+  PI_SURFACE,
+  readDirAll,
+  readTree,
+  writeTree as writeTreeSurface,
 } from "./tree.ts";
 import type { Tree } from "./types.ts";
 
@@ -45,9 +51,9 @@ import type { Tree } from "./types.ts";
  * implementation so production code calls runHarness(input) and tests inject fakes. */
 export interface HarnessDeps {
   loadConfig: (stateDir: string) => HarnessConfig;
-  readTree: typeof readTreeReal;
+  readTree: typeof readTree;
   runMode: typeof runModeReal;
-  writeTree: typeof writeTreeReal;
+  writeTree: typeof writeTreeSurface;
   renderRunReport: typeof renderRunReport;
   newRunId: () => string;
 }
@@ -55,20 +61,20 @@ export interface HarnessDeps {
 function defaultDeps(): HarnessDeps {
   return {
     loadConfig,
-    readTree: readTreeReal,
+    readTree,
     runMode: runModeReal,
-    writeTree: writeTreeReal,
+    writeTree: writeTreeSurface,
     renderRunReport,
     newRunId,
   };
 }
 
-/** Run ids are r-<yyyymmdd>-<4 hex>. recursion.ts's probe ids differ on purpose: probe ids
+/** Run ids are r-<yyyymmdd>-<8 hex>. recursion.ts's probe ids differ on purpose: probe ids
  * name their slot and exist only inside one run, while these name archived runs. */
 export function newRunId(now: Date = new Date()): string {
   const p = (n: number): string => String(n).padStart(2, "0");
   const day = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}`;
-  return `r-${day}-${randomBytes(2).toString("hex")}`;
+  return `r-${day}-${randomBytes(4).toString("hex")}`;
 }
 
 export interface RunHarnessInput {
@@ -81,6 +87,34 @@ export interface RunHarnessInput {
   mode?: "parallel" | "sequential";
   /** State root; defaults to DEFAULT_STATE_DIR. */
   stateDir?: string;
+  /** Optional cancellation signal propagated to probe children. */
+  signal?: AbortSignal;
+}
+
+/** Validate one path segment taken from user/model input. Rejects empty strings,
+ * separators, traversal segments and NUL so it can be joined under a trusted root. */
+function safeSegment(value: string, label: string): string {
+  if (
+    value === "" ||
+    value === "." ||
+    value === ".." ||
+    /[\\/\0]/.test(value) ||
+    value !== value.trim()
+  ) {
+    throw new Error(`invalid ${label} ${JSON.stringify(value)}: expected a single path segment`);
+  }
+  return value;
+}
+
+/** Resolve `parts` under `root` and refuse any result that escapes it (defense in depth
+ * even after segment validation). */
+function contained(root: string, ...parts: string[]): string {
+  const base = resolve(root);
+  const target = resolve(base, ...parts);
+  if (target !== base && !target.startsWith(base + sep)) {
+    throw new Error(`path escapes ${base}: ${target}`);
+  }
+  return target;
 }
 
 export interface RunHarnessOutcome {
@@ -88,7 +122,7 @@ export interface RunHarnessOutcome {
   ok: boolean;
   mode: "parallel" | "sequential";
   k: number;
-  best: {label: string; score: number} | null;
+  best: { label: string; score: number } | null;
   fellBack: string[];
   report: string;
   reportPath: string;
@@ -106,35 +140,46 @@ export async function runHarness(
   input: RunHarnessInput,
   overrides: Partial<HarnessDeps> = {},
 ): Promise<RunHarnessOutcome> {
-  const deps: HarnessDeps = {...defaultDeps(), ...overrides};
+  const deps: HarnessDeps = { ...defaultDeps(), ...overrides };
   const stateDir = input.stateDir ?? DEFAULT_STATE_DIR;
   const harnessDir = join(stateDir, "harness");
-  const baseTree = deps.readTree(harnessDir);
+  const baseTree = deps.readTree(PI_SURFACE, harnessDir);
   if (Object.keys(baseTree).length === 0) {
     throw new Error(`no harness tree at ${harnessDir}; run h2:init first`);
+  }
+  if (typeof input.task !== "string" || input.task.trim() === "") {
+    throw new Error("a non-empty task is required");
   }
   const config = deps.loadConfig(stateDir);
   const mode = input.mode ?? config.mode;
   const k = input.k ?? config.k;
+  if (mode !== "parallel" && mode !== "sequential") {
+    throw new Error(`unknown mode ${JSON.stringify(mode)}; use "parallel" or "sequential"`);
+  }
+  if (!Number.isInteger(k) || k < 1 || k > MAX_K) {
+    throw new Error(`k must be an integer in 1..${MAX_K}, got ${JSON.stringify(k)}`);
+  }
   const runId = deps.newRunId();
   const taskSlug = input.taskSlug ?? slugify(input.task);
   const result = await deps.runMode(mode, {
     task: input.task,
     taskSlug,
+    runId,
     k,
     baseTree,
     stateDir,
-    models: {channel: config.channelModel},
+    models: { channel: config.channelModel },
     wallSeconds: config.wallSeconds,
     piBin: config.piBin,
+    signal: input.signal,
   });
   const runDir = join(stateDir, "runs", taskSlug, runId);
-  mkdirSync(runDir, {recursive: true});
+  mkdirSync(runDir, { recursive: true });
   let finalDir: string | null = null;
   let finalTreeFiles = 0;
   if (result.finalTree !== null) {
     finalDir = join(runDir, "final");
-    deps.writeTree(result.finalTree, finalDir);
+    deps.writeTree(PI_SURFACE, result.finalTree, finalDir);
     finalTreeFiles = Object.values(result.finalTree).filter((c) => c !== "").length;
   }
   const report = deps.renderRunReport({
@@ -147,8 +192,9 @@ export async function runHarness(
     baseTree,
   });
   const reportPath = join(runDir, "report.md");
-  writeFileSync(reportPath, report, "utf8");
+  writeFileAtomic(reportPath, report);
   const archive = {
+    schemaVersion: 2,
     task: input.task,
     mode,
     k,
@@ -158,8 +204,9 @@ export async function runHarness(
     deliverable: result.deliverable,
     stages: result.stages,
     finalTree: result.finalTree,
+    baseTree,
   };
-  writeFileSync(join(runDir, "stages.json"), `${JSON.stringify(archive, null, 2)}\n`, "utf8");
+  writeFileAtomic(join(runDir, "stages.json"), `${JSON.stringify(archive, null, 2)}\n`);
   return {
     runId,
     ok: result.ok,
@@ -199,7 +246,7 @@ function errText(e: unknown): string {
 function materializeTree(tree: Tree, dest: string): void {
   for (const [rel, content] of Object.entries(tree)) {
     const target = join(dest, ...normalizeRel(rel).split("/"));
-    mkdirSync(dirname(target), {recursive: true});
+    mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content, "utf8");
   }
 }
@@ -207,7 +254,7 @@ function materializeTree(tree: Tree, dest: string): void {
 /** Structural subset of ExtensionCommandContext that handlers actually use; keeps the
  * command implementations testable against a plain fake. */
 interface Notifier {
-  ui: {notify(message: string, level?: "info" | "warning" | "error"): void};
+  ui: { notify(message: string, level?: "info" | "warning" | "error"): void };
 }
 
 /** Reports a finished run: the full report when it fits in a notification, else a short
@@ -233,7 +280,7 @@ function notifyOutcome(ctx: Notifier, outcome: RunHarnessOutcome): void {
 }
 
 async function cmdInit(stateDir: string, ctx: Notifier): Promise<void> {
-  mkdirSync(stateDir, {recursive: true});
+  mkdirSync(stateDir, { recursive: true });
   const created: string[] = [];
   const skipped: string[] = [];
   const seedIn = (rel: string, content: string): void => {
@@ -242,7 +289,7 @@ async function cmdInit(stateDir: string, ctx: Notifier): Promise<void> {
       skipped.push(target);
       return;
     }
-    mkdirSync(dirname(target), {recursive: true});
+    mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content, "utf8");
     created.push(target);
   };
@@ -303,7 +350,7 @@ export function parseRunArgs(raw: string): ParsedRunArgs {
   }
   const joined = task.join(" ").trim();
   if (!joined) throw new Error('usage: h2:run "<task>" [--k N] [--mode parallel|sequential]');
-  return {task: joined, k, mode};
+  return { task: joined, k, mode };
 }
 
 async function cmdRun(
@@ -318,7 +365,7 @@ async function cmdRun(
   if (parsed.mode !== undefined) parts.push(`mode=${parsed.mode}`);
   ctx.ui.notify(parts.join(" "), "info");
   const outcome = await runHarness(
-    {task: parsed.task, k: parsed.k, mode: parsed.mode, stateDir},
+    { task: parsed.task, k: parsed.k, mode: parsed.mode, stateDir },
     deps,
   );
   notifyOutcome(ctx, outcome);
@@ -353,22 +400,30 @@ export function resolveRunDir(stateDir: string, ref: string): ResolvedRun {
     `they remain on disk.`;
   if (wanted.includes("/")) {
     const slash = wanted.indexOf("/");
-    const taskSlug = wanted.slice(0, slash);
-    const runId = wanted.slice(slash + 1);
-    const dir = join(runsRoot, taskSlug, runId);
-    if (!taskSlug || !runId || !existsSync(dir)) throw new Error(guidance);
-    return {taskSlug, runId, dir};
+    const taskSlug = safeSegment(wanted.slice(0, slash), "task slug");
+    const runId = safeSegment(wanted.slice(slash + 1), "run id");
+    let dir: string;
+    try {
+      dir = contained(runsRoot, taskSlug, runId);
+    } catch {
+      throw new Error(guidance);
+    }
+    if (!existsSync(dir)) throw new Error(guidance);
+    return { taskSlug, runId, dir };
   }
+  const runId = safeSegment(wanted, "run id");
   if (!existsSync(runsRoot)) throw new Error(guidance);
   const hit = readdirSync(runsRoot)
     .filter((name) => !name.startsWith("."))
     .sort()
-    .find(
-      (slug) =>
-        statSync(join(runsRoot, slug, wanted), {throwIfNoEntry: false})?.isDirectory() === true,
-    );
+    .find((slug) => {
+      if (slug === "." || slug === ".." || /[\\/\0]/.test(slug)) return false;
+      return (
+        statSync(join(runsRoot, slug, runId), { throwIfNoEntry: false })?.isDirectory() === true
+      );
+    });
   if (!hit) throw new Error(guidance);
-  return {taskSlug: hit, runId: wanted, dir: join(runsRoot, hit, wanted)};
+  return { taskSlug: hit, runId, dir: contained(runsRoot, hit, runId) };
 }
 
 /** Adopt = the run's final tree BECOMES the harness. The previous tree is backed up once
@@ -376,18 +431,22 @@ export function resolveRunDir(stateDir: string, ref: string): ResolvedRun {
  * full merge, so overlaying would resurrect files the proposal deleted. */
 async function cmdAdopt(stateDir: string, rawArgs: string, ctx: Notifier): Promise<void> {
   const resolved = resolveRunDir(stateDir, rawArgs);
-  const {runId} = resolved;
+  const { runId } = resolved;
   const finalDir = join(resolved.dir, "final");
-  const after = readTreeReal(finalDir);
+  const after = readTree(PI_SURFACE, finalDir);
   if (Object.keys(after).length === 0) {
     throw new Error(`no final tree for run "${runId}" at ${finalDir}; run h2:run first`);
   }
   const harnessDir = join(stateDir, "harness");
-  const before = readTreeReal(harnessDir);
-  const backupDir = join(stateDir, `harness.bak-${runId}`);
-  if (!existsSync(backupDir)) materializeTree(before, backupDir);
-  rmSync(harnessDir, {recursive: true, force: true});
-  writeTreeReal(after, harnessDir);
+  // The backup is verbatim (off-surface files included); the diff is between editable
+  // trees, so a stray user file never reads as an adoption deletion.
+  const beforeAll = readDirAll(harnessDir);
+  const before = readTree(PI_SURFACE, harnessDir);
+  const backupDir = contained(stateDir, `harness.bak-${runId}`);
+  if (!existsSync(backupDir)) materializeTree(beforeAll, backupDir);
+  // Atomic swap: build the next harness in a sibling staging dir (preserving off-surface
+  // files), then rename it into place. A failure never leaves the live harness half-written.
+  swapHarness(stateDir, harnessDir, after);
   const changed = diffTrees(before, after);
   const rels = Object.keys(changed);
   if (rels.length === 0) {
@@ -398,8 +457,10 @@ async function cmdAdopt(stateDir: string, rawArgs: string, ctx: Notifier): Promi
     );
     return;
   }
-  const deleted = rels.filter((rel) => changed[rel] === "").length;
-  const added = rels.filter((rel) => changed[rel] !== "" && !(rel in before)).length;
+  // A file emptied by the run is a modification, not a deletion: deletion means the key
+  // is absent from the adopted tree entirely.
+  const deleted = rels.filter((rel) => !(rel in after)).length;
+  const added = rels.filter((rel) => rel in after && !(rel in before)).length;
   const modified = rels.length - deleted - added;
   ctx.ui.notify(
     `adopted run ${runId}: ${rels.length} file(s) changed ` +
@@ -413,8 +474,35 @@ async function cmdAdopt(stateDir: string, rawArgs: string, ctx: Notifier): Promi
 function ledgerTail(stateDir: string, n: number): string[] {
   const path = join(stateDir, "ledger.jsonl");
   if (!existsSync(path)) return [];
-  const lines = readFileSync(path, "utf8").split("\n").filter((l) => l.trim() !== "");
+  const lines = readFileSync(path, "utf8")
+    .split("\n")
+    .filter((l) => l.trim() !== "");
   return lines.slice(-n);
+}
+
+/** Replace <stateDir>/harness with `after` atomically: copy current harness into staging,
+ * apply the tree there, swap directories with a rollback on failure. */
+function swapHarness(stateDir: string, harnessDir: string, after: Tree): void {
+  const stamp = `${process.pid}-${Date.now()}-${randomBytes(3).toString("hex")}`;
+  const staging = join(stateDir, `.harness-staging-${stamp}`);
+  const retired = join(stateDir, `.harness-retired-${stamp}`);
+  const hadHarness = existsSync(harnessDir);
+  try {
+    if (hadHarness) cpSync(harnessDir, staging, { recursive: true });
+    else mkdirSync(staging, { recursive: true });
+    writeTreeSurface(PI_SURFACE, after, staging);
+    if (hadHarness) renameSync(harnessDir, retired);
+    try {
+      renameSync(staging, harnessDir);
+    } catch (e) {
+      if (hadHarness) renameSync(retired, harnessDir);
+      throw e;
+    }
+    if (hadHarness) rmSync(retired, { recursive: true, force: true });
+  } catch (e) {
+    rmSync(staging, { recursive: true, force: true });
+    throw e;
+  }
 }
 
 async function cmdStatus(stateDir: string, ctx: Notifier): Promise<void> {
@@ -424,8 +512,10 @@ async function cmdStatus(stateDir: string, ctx: Notifier): Promise<void> {
       const r = JSON.parse(line) as Record<string, unknown>;
       const cost = Number(r["costUsd"] ?? 0);
       const detail = r["detail"] ? ` — ${clip(String(r["detail"]), 80)}` : "";
-      return `- ${String(r["stage"])}: ${r["ok"] ? "ok" : "FAIL"} ` +
-        `(${String(r["mode"])} k=${String(r["k"])}, cost ${cost.toFixed(6)})${detail}`;
+      return (
+        `- ${String(r["stage"])}: ${r["ok"] ? "ok" : "FAIL"} ` +
+        `(${String(r["mode"])} k=${String(r["k"])}, cost ${cost.toFixed(6)})${detail}`
+      );
     } catch {
       return `- (unparseable ledger line) ${clip(line, 80)}`;
     }
@@ -448,15 +538,15 @@ async function cmdStatus(stateDir: string, ctx: Notifier): Promise<void> {
 function latestRunId(stateDir: string): string | null {
   const runsDir = join(stateDir, "runs");
   if (!existsSync(runsDir)) return null;
-  let best: {id: string; mtime: number} | null = null;
+  let best: { id: string; mtime: number } | null = null;
   for (const slug of readdirSync(runsDir)) {
     const slugDir = join(runsDir, slug);
-    if (!statSync(slugDir, {throwIfNoEntry: false})?.isDirectory()) continue;
+    if (!statSync(slugDir, { throwIfNoEntry: false })?.isDirectory()) continue;
     for (const runId of readdirSync(slugDir)) {
-      const st = statSync(join(slugDir, runId), {throwIfNoEntry: false});
+      const st = statSync(join(slugDir, runId), { throwIfNoEntry: false });
       if (!st?.isDirectory()) continue;
       if (best === null || st.mtimeMs > best.mtime) {
-        best = {id: `${slug}/${runId}`, mtime: st.mtimeMs};
+        best = { id: `${slug}/${runId}`, mtime: st.mtimeMs };
       }
     }
   }
@@ -468,10 +558,32 @@ interface ArchivedRun {
   mode: "parallel" | "sequential";
   k: number;
   ok: boolean;
-  best: {label: string; score: number} | null;
+  best: { label: string; score: number } | null;
   fellBack: string[];
   stages: Stage[];
   finalTree: Tree | null;
+  baseTree?: Tree;
+}
+
+/** Parse and shape-check an archived run record. Throws a clear error when the file is not
+ * usable, so h2:report never renders a half-typed object. */
+function parseArchivedRun(path: string): ArchivedRun {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    throw new Error(`${path} is not valid run JSON: ${errText(e)}`);
+  }
+  const bad = (what: string): Error => new Error(`${path} is not a valid run record: ${what}`);
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw bad("not an object");
+  const r = raw as Record<string, unknown>;
+  if (typeof r["task"] !== "string") throw bad("missing task");
+  if (r["mode"] !== "parallel" && r["mode"] !== "sequential") throw bad("bad mode");
+  if (typeof r["k"] !== "number") throw bad("bad k");
+  if (typeof r["ok"] !== "boolean") throw bad("bad ok");
+  if (!Array.isArray(r["stages"])) throw bad("bad stages");
+  if (!Array.isArray(r["fellBack"])) throw bad("bad fellBack");
+  return raw as ArchivedRun;
 }
 
 async function cmdReport(stateDir: string, rawArgs: string, ctx: Notifier): Promise<void> {
@@ -486,7 +598,7 @@ async function cmdReport(stateDir: string, rawArgs: string, ctx: Notifier): Prom
   let report: string;
   let degraded = false;
   if (existsSync(stagesPath)) {
-    const arch = JSON.parse(readFileSync(stagesPath, "utf8")) as ArchivedRun;
+    const arch = parseArchivedRun(stagesPath);
     const result: ModeResult = {
       ok: arch.ok,
       mode: arch.mode,
@@ -505,14 +617,13 @@ async function cmdReport(stateDir: string, rawArgs: string, ctx: Notifier): Prom
       stages: arch.stages,
       result,
       task: arch.task,
+      baseTree: arch.baseTree,
     });
   } else {
     degraded = true;
     const rows = ledgerTail(stateDir, 10);
     const tail =
-      rows.length > 0
-        ? rows.map((l) => `- ${clip(l, 200)}`).join("\n")
-        : "(ledger is empty)";
+      rows.length > 0 ? rows.map((l) => `- ${clip(l, 200)}`).join("\n") : "(ledger is empty)";
     report = [
       `# harness² run ${runId}`,
       "",
@@ -523,7 +634,7 @@ async function cmdReport(stateDir: string, rawArgs: string, ctx: Notifier): Prom
     ].join("\n");
   }
   const reportPath = join(runDir, "report.md");
-  writeFileSync(reportPath, report, "utf8");
+  writeFileAtomic(reportPath, report);
   const note = degraded ? " (degraded: ledger tail only)" : "";
   ctx.ui.notify(
     `harness² report for run ${runId}${note}: ${reportPath}`,
@@ -562,10 +673,11 @@ async function cmdPublish(
     );
   }
   const load = deps.loadConfig ?? loadConfig;
-  const target = join(resolveDocsDir(load(stateDir)), "harness2", `${resolved.taskSlug}.md`);
-  mkdirSync(dirname(target), {recursive: true});
-  writeFileSync(target, lesson, "utf8");
-  const tier = /^verified:/m.test(lesson)
+  const docsRoot = resolve(resolveDocsDir(load(stateDir)));
+  const target = contained(docsRoot, "harness2", `${safeSegment(resolved.taskSlug, "task slug")}.md`);
+  writeFileAtomic(target, lesson);
+  const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(lesson)?.[1] ?? "";
+  const tier = /^verified:/m.test(frontmatter)
     ? "machine-confirmed (run verifier in the frontmatter)"
     : "unverified (no verifier recorded; a human may add one by editing the file)";
   ctx.ui.notify(
@@ -594,9 +706,9 @@ function guard(
 const RUN_TOOL_PARAMS = {
   type: "object",
   properties: {
-    task: {type: "string", description: "The task to adapt the harness for."},
-    k: {type: "number", description: "Slots (parallel) or steps (sequential); overrides config."},
-    mode: {type: "string", enum: ["parallel", "sequential"], description: "Run strategy."},
+    task: { type: "string", description: "The task to adapt the harness for." },
+    k: { type: "number", description: "Slots (parallel) or steps (sequential); overrides config." },
+    mode: { type: "string", enum: ["parallel", "sequential"], description: "Run strategy." },
   },
   required: ["task"],
 } as const;
@@ -631,7 +743,7 @@ export default function harness2(pi: ExtensionAPI, options: Harness2Options = {}
     handler: guard("h2:status", async (_args, ctx) => cmdStatus(stateDir, ctx)),
   });
   pi.registerCommand("h2:report", {
-    description: "harness²: (re)write a run's report — \"[<task-slug>/]<runid>\"",
+    description: 'harness²: (re)write a run\'s report — "[<task-slug>/]<runid>"',
     handler: guard("h2:report", async (args, ctx) => cmdReport(stateDir, args, ctx)),
   });
   pi.registerCommand("h2:publish", {
@@ -652,19 +764,43 @@ export default function harness2(pi: ExtensionAPI, options: Harness2Options = {}
     execute: async (
       _toolCallId: string,
       params: RunToolParams,
-      _signal: unknown,
+      signal: unknown,
       _onUpdate: unknown,
       toolCtx: unknown,
     ) => {
       void toolCtx;
       try {
+        const fail = (message: string): {
+          content: Array<{ type: "text"; text: string }>;
+          details: { runId: string; ok: boolean; best: null; finalTreeFiles: number };
+          isError: true;
+        } => ({
+          content: [{ type: "text", text: `h2_run failed: ${message}` }],
+          details: { runId: "", ok: false, best: null, finalTreeFiles: 0 },
+          isError: true,
+        });
+        const task = typeof params?.task === "string" ? params.task.trim() : "";
+        if (!task) return fail("task is required and must be a non-empty string");
+        const k = params.k;
+        if (k !== undefined && (!Number.isInteger(k) || k < 1 || k > MAX_K)) {
+          return fail(`k must be an integer in 1..${MAX_K}`);
+        }
+        const mode = params.mode;
+        if (mode !== undefined && mode !== "parallel" && mode !== "sequential") {
+          return fail('mode must be "parallel" or "sequential"');
+        }
+        const abortSignal =
+          typeof signal === "object" && signal !== null && "aborted" in signal
+            ? (signal as AbortSignal)
+            : undefined;
+        if (abortSignal?.aborted) return fail("cancelled");
         const outcome = await runHarness(
-          {task: params.task, k: params.k, mode: params.mode, stateDir},
+          { task, k, mode, stateDir, signal: abortSignal },
           deps,
         );
         return {
           content: [
-            {type: "text", text: `${summarizeOutcome(outcome)}\nReport: ${outcome.reportPath}`},
+            { type: "text", text: `${summarizeOutcome(outcome)}\nReport: ${outcome.reportPath}` },
           ],
           details: {
             runId: outcome.runId,
@@ -675,8 +811,8 @@ export default function harness2(pi: ExtensionAPI, options: Harness2Options = {}
         };
       } catch (e) {
         return {
-          content: [{type: "text", text: `h2_run failed: ${errText(e)}`}],
-          details: {runId: "", ok: false, best: null, finalTreeFiles: 0},
+          content: [{ type: "text", text: `h2_run failed: ${errText(e)}` }],
+          details: { runId: "", ok: false, best: null, finalTreeFiles: 0 },
           isError: true,
         };
       }

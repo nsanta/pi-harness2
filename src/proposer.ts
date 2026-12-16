@@ -7,7 +7,7 @@
 
 import { callChannel } from "./channel.ts";
 import { isRecord } from "./runner.ts";
-import { PI_SURFACE, validateTree } from "./tree.ts";
+import { PI_SURFACE, treeProblems } from "./tree.ts";
 import type { ChannelReply, Tree } from "./types.ts";
 import {
   buildComposeMission,
@@ -86,9 +86,11 @@ function round6(x: number): number {
 
 /** Schema-check one channel reply against the output contract. Null `edits` means rejected,
  * with `problems` listing every fault; a missing or non-string "notes" is tolerated as "". */
-function parseEdits(
-  reply: ChannelReply,
-): { problems: string[]; edits: Tree | null; notes: string } {
+function parseEdits(reply: ChannelReply): {
+  problems: string[];
+  edits: Tree | null;
+  notes: string;
+} {
   const fail = (problems: string[]): { problems: string[]; edits: Tree | null; notes: string } => ({
     problems,
     edits: null,
@@ -183,7 +185,7 @@ async function runEdits(
  * against PI_SURFACE, retrying once with the violation list as feedback. */
 export async function propose(input: ProposeInput): Promise<ProposeResult> {
   const mission = buildProposeMission(input);
-  const out = await runEdits(mission, input, (edits) => validateTree(edits, PI_SURFACE));
+  const out = await runEdits(mission, input, (edits) => treeProblems(PI_SURFACE, edits));
   return { edits: out.payload, notes: out.notes, attempts: out.attempts, costUsd: out.costUsd };
 }
 
@@ -192,7 +194,7 @@ export async function propose(input: ProposeInput): Promise<ProposeResult> {
 export async function compose(input: ComposeInput): Promise<ComposeResult> {
   const mission = buildComposeMission(input);
   const merged = (edits: Tree): Tree => applyEdits(input.baseTree, edits);
-  const validate = (edits: Tree): string[] => validateTree(merged(edits), PI_SURFACE);
+  const validate = (edits: Tree): string[] => treeProblems(PI_SURFACE, merged(edits));
   const out = await runEdits(mission, input, validate);
   return {
     tree: merged(out.payload),

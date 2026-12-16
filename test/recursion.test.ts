@@ -516,3 +516,38 @@ test("runParallel fans out slots with a bounded width and keeps deterministic st
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("runParallel records the candidate-tree diversity census on the result", async () => {
+  const root = tmpRoot();
+  try {
+    const deps: Partial<RecursionDeps> = {
+      propose: async (input: ProposeInput) => ({
+        edits: { [`scripts/${input.lens}_helper.py`]: `print("${input.lens}")\n` },
+        notes: "n",
+        attempts: 1,
+        costUsd: 0.01,
+      }),
+      compose: async (input: ComposeInput) => ({
+        tree: input.baseTree,
+        notes: "k",
+        attempts: 1,
+        costUsd: 0.02,
+      }),
+      runProbe: probeWriter(),
+      judge: async () => ({
+        verdict: "pass",
+        score: 0.9,
+        evidence: ["e"],
+        notes: "",
+        costUsd: 0,
+      }),
+      reflect: async () => "",
+    };
+    const res = await runParallel(INPUT(root, deps));
+    assert.ok(res.diversity);
+    assert.equal(res.diversity.n, 2);
+    assert.equal(res.diversity.nDistinct, 2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

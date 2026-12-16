@@ -1,6 +1,6 @@
 # Feature parity: pi-harness2 vs harness2
 
-Comparison of this package (TypeScript pi port, ~5K src lines, 123 offline tests) against
+Comparison of this package (TypeScript pi port, ~5K src lines, 124 offline tests) against
 the upstream research framework `../harness2` (Python, ~13K lines, Apache-2.0), as of
 2026-07. Scope notes: the port's declared narrowing lives in
 `odd/tasks/pi-harness2-core-method.md` (non-goals: no benchmark adapters, no Python
@@ -26,8 +26,8 @@ not applicable (declared non-goal).
 | **Selection phase** (blind LLM selector over anonymized deliverables, fallback, trivial k=1) | `core/selection.py` | absent — best-scored candidate feeds compose; selector folded into composer | ⚠️ deliberate |
 | Sequential shape | per round t: INV + DOM proposals + `compose_round` → c_t, full history pool | per step: one alternating-lens proposal, adopt only if graded AND beats prior best | ⚠️ same spirit, thinner |
 | Reflection payload | structured `{cue, lesson, evidence, confidence}` + edits.md | free-form lessons.md + OKF frontmatter (`emitLesson`) | ⚠️ different shape; frontmatter is a TS extra |
-| Diversity census (pairwise line-Jaccard over candidates) | `tree.diversity`, recorded on result | `tree.diversity` helper exists, not recorded on result | ⚠️ |
-| Budget identity ledger (R=4k rollouts, P=3k stages, duplicate-label assert) | `core/ledger.py assert_identity` | `ledger.ts` implements R/P/`assertIdentity`; runs write flat `ledger.jsonl` rows and do not invoke it | ⚠️ |
+| Diversity census (pairwise line-Jaccard over candidates) | `tree.diversity`, recorded on result | `diversity()` computed on parallel runs and recorded on `ModeResult`/`stages.json`/report | ✅ |
+| Budget identity ledger (R=4k rollouts, P=3k stages, duplicate-label assert) | `core/ledger.py assert_identity` | `ledger.ts` keeps the R/P/`assertIdentity` parity helper (tested); runs use the pi-method stage ledger (`ledger.jsonl` with runId) because its accounting differs | ⚠️ kept as parity helper |
 | Concurrency | ThreadPoolExecutor everywhere (propose/rollout/judge widths, domain parallel) | parallel slots fan out with a bounded width (`PROPOSER_CONCURRENCY`=2); sequential mode stays serial | ⚠️ partial |
 
 ## 2. Tree validation (the silent-failure guardrails)
@@ -38,7 +38,7 @@ not applicable (declared non-goal).
 | Skill `name:` must match directory | ✅ | ✅ |
 | Skill needs `description:` | ✅ | ✅ |
 | Untriggered skill (never named in always-on) + `triggerHint` | ✅ validated | ✅ |
-| `autotrigger` repair (auto-insert trigger lines under the cap) | ✅ in `_accept_tree` | ✅ helper implemented (not wired into run acceptance) |
+| `autotrigger` repair (auto-insert trigger lines under the cap) | ✅ in `_accept_tree` | ✅ helper implemented + tested; proposals still get retry feedback instead of silent repair | ⚠️ by design |
 | Sub-agent frontmatter (`mode: subagent`, `description:`) | ✅ | ✅ validation (c5 still not materialized into probes) |
 | Scripts compile (`_py_compiles`) | ✅ | ✅ (best-effort: skipped when python3 is absent) |
 | Invoked script refs must ship | ✅ | ✅ |
@@ -87,7 +87,7 @@ is not wired into proposal acceptance.
 |---|---|---|
 | Driver layer: `run_task` / `run_domain` / `run_sweep` over seeded task streams | `core/schedule.py` (918 lines) | single `runHarness` invocation | ❌ (➖ mostly out of scope for one-task-at-a-time pi use) |
 | Run namespaces `<bench>-<substrate>-<mode><k>[-s<seed>][-<tag>]` | ✅ | `runs/<taskSlug>/<runId>` grouping | ⚠️ simpler |
-| Trial identity markers (`.adapt_complete`, harness + inputs fingerprints, reuse checks, `why_not`) | `core/runmark.py` | `runmark.ts` helper port exists; runs do not write markers or check reuse | ⚠️ |
+| Trial identity markers (`.adapt_complete`, harness + inputs fingerprints, reuse checks, `why_not`) | `core/runmark.py` | `runmark.ts` parity helper port is kept + tested; runs archive under `runs/<slug>/<runId>` instead of reusing rollouts | ⚠️ by design |
 | Summary resume with task-input-change invalidation | `schedule._resume` | `h2:report` degrades to ledger tail | ❌ |
 | Pre-flight readiness checks | `preflight.py` + `harness2-check` | none (fails at first channel call) | ❌ |
 | Demo / sweep / judge / setup / bridge CLIs | 7 console scripts | none (pi commands instead) | ➖ by design |
@@ -121,9 +121,9 @@ is not wired into proposal acceptance.
    tree a user adopts has never been executed.
 2. **Add a base-rollout contrast**: run the unmodified harness once and feed that
    trajectory to every proposal (harness2's core behavioral-contrast ingredient).
-3. **Wire the budget identity check** (`ledger.assertIdentity` exists but runs don't
-   record through `Ledger`) and `autotrigger`/`diversity` into the run flow.
-4. Optional: runmark-style completion markers if runs ever get long enough to need resume.
+3. Optional: runmark-style completion markers if runs ever get long enough to need resume.
+4. Optional: adapter-level budget identity check (`Ledger.assertIdentity` is a parity
+   helper; the pi method's stage ledger is written directly).
 5. **Enforce a probe sandbox by default** (OS/container confinement): `H2_PROBE_SANDBOX`
    wraps probe spawns when configured, but without it probes still run model-authored
    content with `--approve` under the user account.

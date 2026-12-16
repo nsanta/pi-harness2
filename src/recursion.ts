@@ -36,7 +36,7 @@ import { emitLesson, Library, reflect, slugify } from "./library.ts";
 import { compose, propose, ProposerError } from "./proposer.ts";
 import { renderTrajectory, runProbe, stageWorkspace } from "./runner.ts";
 import { anonIds, orderGradedFirst, poolSlots } from "./selection.ts";
-import { PI_SURFACE } from "./tree.ts";
+import { diversity, PI_SURFACE } from "./tree.ts";
 import { applyEdits, errText } from "./util.ts";
 import type { ProbeResult, TrajectoryOptions, Tree } from "./types.ts";
 
@@ -62,6 +62,8 @@ export interface ModeResult {
   best: { label: string; score: number } | null;
   deliverable: string;
   fellBack: string[];
+  /** Pairwise candidate-tree diversity census, recorded on parallel runs. */
+  diversity?: { n: number; nDistinct: number; meanLineJaccard: number };
 }
 
 /** The headless-probe dependency, mirroring runner.ts's RunProbeOptions (minus the wall,
@@ -467,6 +469,9 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
     }
   }
   const best = top[0];
+  const candidateTrees: Record<string, Tree> = {};
+  for (const c of candidates) candidateTrees[c.name] = applyEdits(baseTree, c.edits);
+  const diversityStats = candidates.length > 0 ? diversity(candidateTrees) : undefined;
   const result: ModeResult = {
     ok: top.length > 0 && finalTree !== null,
     mode: "parallel",
@@ -477,6 +482,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
     best: best ? { label: best.name, score: best.judgement.score } : null,
     deliverable: best?.deliverable ?? "",
     fellBack,
+    ...(diversityStats ? { diversity: diversityStats } : {}),
   };
   const bestEvidence: BestEvidence | null = best
     ? { runId: best.runId, verdict: best.judgement.verdict, score: best.judgement.score }

@@ -46,6 +46,12 @@ export function renderRunReport(input: RunReportInput): string {
     `**Mode:** ${mode} (k=${k})`,
     `**Outcome:** ${outcome} — ${stages.length} stage(s), ${usd(total)} total`,
     `**Best:** ${result.best ? `${result.best.label} (score ${result.best.score})` : "none"}`,
+    ...(result.diversity
+      ? [
+          `**Diversity:** n=${result.diversity.n}, distinct=${result.diversity.nDistinct}, ` +
+            `meanJaccard=${result.diversity.meanLineJaccard}`,
+        ]
+      : []),
     "",
     "## Final tree",
     "",

@@ -207,6 +207,7 @@ export async function runHarness(
     stages: result.stages,
     finalTree: result.finalTree,
     baseTree,
+    diversity: result.diversity,
   };
   writeFileAtomic(join(runDir, "stages.json"), `${JSON.stringify(archive, null, 2)}\n`);
   return {
@@ -561,6 +562,7 @@ interface ArchivedRun {
   stages: Stage[];
   finalTree: Tree | null;
   baseTree?: Tree;
+  diversity?: { n: number; nDistinct: number; meanLineJaccard: number };
 }
 
 /** Parse and shape-check an archived run record. Throws a clear error when the file is not
@@ -607,6 +609,7 @@ async function cmdReport(stateDir: string, rawArgs: string, ctx: Notifier): Prom
       best: arch.best,
       deliverable: "",
       fellBack: arch.fellBack,
+      ...(arch.diversity ? { diversity: arch.diversity } : {}),
     };
     report = renderRunReport({
       runId,

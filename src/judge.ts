@@ -8,6 +8,7 @@
  * "unavailable" verdict is the exclusion marker; consumers must filter on it, not on score. */
 
 import { callChannel } from "./channel.ts";
+import { errText, tidy } from "./util.ts";
 import { readFileCapped } from "./process.ts";
 import { EVIDENCE_BOUNDARY } from "./prompts.ts";
 import { blockText, clip, isRecord } from "./runner.ts";
@@ -48,13 +49,6 @@ export interface JudgeInput {
   signal?: AbortSignal;
   /** Channel dependency; defaults to callChannel. */
   channel?: typeof callChannel;
-}
-
-/** Collapse blank runs and end on one newline. prompts.ts keeps a private copy; the G3
- * brief locks that file to the lens-threading change only, so the two-line helper lives
- * here too rather than widening prompts.ts's surface. */
-function tidy(text: string): string {
-  return `${text.replace(/\n{3,}/g, "\n\n").trim()}\n`;
 }
 
 const MAX_TRAJECTORY_CHARS = 30000;
@@ -136,10 +130,6 @@ function parseJudgement(text: string): {
 /** The exclusion marker of the honesty invariant: score 0 that is NEVER a zero. */
 export function unavailableJudgement(note: string, costUsd = 0): Judgement {
   return { verdict: "unavailable", score: 0, evidence: [], notes: note, costUsd };
-}
-
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 /** Judge one probe: one channel call, parse the reply, and on ANY failure return an

@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scrubEnv, providerKeys, TRANSPORT_ATTEMPTS } from "./config.ts";
 import { killTree } from "./process.ts";
+import { round6 } from "./util.ts";
 import { blockText, isRecord } from "./runner.ts";
 import type { ChannelSpec } from "./spec.ts";
 import type { ChannelReply } from "./types.ts";
@@ -271,10 +272,6 @@ function balancedEnd(s: string, open: number): number {
     }
   }
   return -1;
-}
-
-function round6(x: number): number {
-  return Math.round(x * 1e6) / 1e6;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

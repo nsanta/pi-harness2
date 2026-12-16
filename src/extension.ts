@@ -33,6 +33,7 @@ import {
   type HarnessConfig,
 } from "./config.ts";
 import { writeFileAtomic } from "./process.ts";
+import { errText } from "./util.ts";
 import { Library, slugify } from "./library.ts";
 import { renderRunReport } from "./report.ts";
 import { runMode as runModeReal, type ModeResult, type Stage } from "./recursion.ts";
@@ -236,10 +237,6 @@ const SEED_FILES: Array<[rel: string, content: string]> = [
   ["LongTermMEMORY.md", ""],
   [join("tool_descriptions", "tool_guidance.md"), ""],
 ];
-
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 /** Write every tree entry as a real file, INCLUDING empty ones — unlike tree.ts's
  * writeTree, whose ""-is-deletion contract must not apply to backups and seeds. */

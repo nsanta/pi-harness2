@@ -8,6 +8,7 @@
 import { callChannel } from "./channel.ts";
 import { isRecord } from "./runner.ts";
 import { PI_SURFACE, treeProblems } from "./tree.ts";
+import { applyEdits, round6 } from "./util.ts";
 import type { ChannelReply, Tree } from "./types.ts";
 import {
   buildComposeMission,
@@ -83,10 +84,6 @@ function isJsonObject(v: unknown): v is Record<string, unknown> {
   return isRecord(v) && !Array.isArray(v);
 }
 
-function round6(x: number): number {
-  return Math.round(x * 1e6) / 1e6;
-}
-
 /** Schema-check one channel reply against the output contract. Null `edits` means rejected,
  * with `problems` listing every fault; a missing or non-string "notes" is tolerated as "". */
 function parseEdits(reply: ChannelReply): {
@@ -124,16 +121,6 @@ function parseEdits(reply: ChannelReply): {
     edits: edits as unknown as Tree,
     notes: typeof obj["notes"] === "string" ? obj["notes"] : "",
   };
-}
-
-/** Apply omit-is-inherited edits onto base: set every non-empty entry, "" deletes the key. */
-function applyEdits(base: Tree, edits: Tree): Tree {
-  const merged: Tree = { ...base };
-  for (const [rel, content] of Object.entries(edits)) {
-    if (content === "") delete merged[rel];
-    else merged[rel] = content;
-  }
-  return merged;
 }
 
 const FEEDBACK_HEAD =

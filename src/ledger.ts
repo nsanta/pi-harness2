@@ -6,6 +6,8 @@
  * P=3k with no duplicate label, the run's own bookkeeping says a stage it counts was never
  * actually produced (or was produced twice under one label, silently overwriting). */
 
+import { round6 } from "./util.ts";
+
 export interface LedgerEntry {
   kind: "rollout" | "session";
   label: string;
@@ -133,8 +135,4 @@ export class Ledger {
       sessions: this.labels("session"),
     };
   }
-}
-
-function round6(x: number): number {
-  return Math.round(x * 1e6) / 1e6;
 }

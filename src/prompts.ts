@@ -8,6 +8,7 @@
  */
 
 import { clip } from "./runner.ts";
+import { tidy } from "./util.ts";
 import type { SurfaceSpec, Tree } from "./types.ts";
 
 /** Version of the prompt pack; bumps whenever the method semantics change. */
@@ -21,11 +22,6 @@ export const FORBIDDEN_WORDS = ["benchmark", "evaluation", "grader", "rubric", "
 export function leakGuard(text: string): string[] {
   const low = (text ?? "").toLowerCase();
   return FORBIDDEN_WORDS.filter((w) => low.includes(w));
-}
-
-/** Collapse blank runs left by an absent optional slot, and end on exactly one newline. */
-function tidy(text: string): string {
-  return `${text.replace(/\n{3,}/g, "\n\n").trim()}\n`;
 }
 
 /** A fenced block around file content, widening the marker when the content itself fences. */

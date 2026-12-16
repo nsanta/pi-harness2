@@ -36,6 +36,7 @@ import { compose, propose, ProposerError } from "./proposer.ts";
 import { renderTrajectory, runProbe, stageWorkspace } from "./runner.ts";
 import { anonIds, orderGradedFirst, poolSlots } from "./selection.ts";
 import { PI_SURFACE } from "./tree.ts";
+import { applyEdits, errText } from "./util.ts";
 import type { ProbeResult, TrajectoryOptions, Tree } from "./types.ts";
 
 /** One recorded step of a run. costUsd is the audit truth even when ok is false. */
@@ -115,22 +116,6 @@ export interface RunInput {
   signal?: AbortSignal;
   /** Dependency overrides; each defaults to the real implementation. */
   deps?: Partial<RecursionDeps>;
-}
-
-/** Omit-is-inherited merge onto base (proposer.ts keeps a private copy; the G3 brief locks
- * that file to the lens-threading change only, so the semantics are replicated here):
- * non-empty values set, "" deletes. */
-function applyEdits(base: Tree, edits: Tree): Tree {
-  const merged: Tree = { ...base };
-  for (const [rel, content] of Object.entries(edits)) {
-    if (content === "") delete merged[rel];
-    else merged[rel] = content;
-  }
-  return merged;
-}
-
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 function stage(

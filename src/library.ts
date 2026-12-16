@@ -25,6 +25,7 @@ import { callChannel } from "./channel.ts";
 import { isRecord } from "./runner.ts";
 import { buildReflectMission, REFLECT_SYSTEM } from "./prompts.ts";
 import { fingerprint, PI_SURFACE, readTree, writeTree } from "./tree.ts";
+import { tidy } from "./util.ts";
 import type { ChannelReply, Tree } from "./types.ts";
 
 /** One library entry record, as stored in library/<taskSlug>/entry.json. */
@@ -170,11 +171,6 @@ export class Library {
     writeFileSync(join(this.dir, "index.md"), text, "utf8");
     return text;
   }
-}
-
-/** Collapse blank runs and end on one newline (same rationale as judge.ts's private copy). */
-function tidy(text: string): string {
-  return `${text.replace(/\n{3,}/g, "\n\n").trim()}\n`;
 }
 
 /** One lesson to emit: the verdict is the RUN's graded outcome, never model opinion -- it

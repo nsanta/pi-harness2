@@ -104,6 +104,8 @@ Invalid values fail loudly with the offending key or variable named.
   never repo `config.json`); every probe child is spawned behind it and `{workspace}` tokens
   are replaced with the staged workspace path. Example (bubblewrap):
   `H2_PROBE_SANDBOX='["bwrap","--ro-bind","/","/","--bind","{workspace}","{workspace}","--chdir","{workspace}","--unshare-net","--die-with-parent","--"]'`.
+  `H2_PROBE_SANDBOX=auto` selects the built-in bubblewrap profile (read-only host root,
+  writable workspace bind, no network).
 - **Probes are refused without a sandbox** — `runProbe` fails unless `H2_PROBE_SANDBOX` is
   configured or `H2_ALLOW_UNSANDBOXED_PROBES=1` explicitly waives the requirement. A probe
   runs model-authored scripts with `--approve`, so use a real sandbox/container for

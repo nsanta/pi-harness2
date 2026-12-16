@@ -280,8 +280,9 @@ async function reflectAndStore(
   result: ModeResult,
   trajectory: string,
   best: BestEvidence | null,
-): Promise<void> {
-  if (result.finalTree === null || !trajectory) return;
+): Promise<number> {
+  if (result.finalTree === null || !trajectory) return 0;
+  let reflectCost = 0;
   try {
     const lessons = await deps.reflect({
       task: input.task,
@@ -291,6 +292,9 @@ async function reflectAndStore(
       wallSeconds: input.wallSeconds,
       piBin: input.piBin,
       signal: input.signal,
+      onCost: (c) => {
+        reflectCost += c;
+      },
     });
     if (lessons) {
       new Library(input.stateDir).add({
@@ -304,13 +308,14 @@ async function reflectAndStore(
         }),
         summary: input.task.slice(0, 100),
       });
-      result.stages.push(stage("reflect", true, 1, 0, "lessons stored"));
+      result.stages.push(stage("reflect", true, 1, reflectCost, "lessons stored"));
     } else {
-      result.stages.push(stage("reflect", true, 1, 0, "no lessons; library skipped"));
+      result.stages.push(stage("reflect", true, 1, reflectCost, "no lessons; library skipped"));
     }
   } catch (e) {
-    result.stages.push(stage("reflect", false, 0, 0, errText(e)));
+    result.stages.push(stage("reflect", false, 0, reflectCost, errText(e)));
   }
+  return reflectCost;
 }
 
 /** Run `worker` over `items` with at most `limit` in flight, preserving input order in the
@@ -529,7 +534,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
   if (overBudget()) {
     result.stages.push(stage("reflect", false, 0, 0, "skipped: cost budget exhausted"));
   } else {
-    await reflectAndStore(input, deps, result, best?.trajectory ?? "", bestEvidence);
+    spentUsd += await reflectAndStore(input, deps, result, best?.trajectory ?? "", bestEvidence);
   }
   appendLedger(stateDir, "parallel", k, taskSlug, runIdForLedger, result.stages);
   return result;
@@ -685,7 +690,7 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
   if (overBudget()) {
     result.stages.push(stage("reflect", false, 0, 0, "skipped: cost budget exhausted"));
   } else {
-    await reflectAndStore(input, deps, result, priorBest?.trajectory ?? "", bestEvidence);
+    spentUsd += await reflectAndStore(input, deps, result, priorBest?.trajectory ?? "", bestEvidence);
   }
   appendLedger(stateDir, "sequential", k, taskSlug, runIdForLedger, result.stages);
   return result;

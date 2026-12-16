@@ -584,3 +584,30 @@ test("maxCostUsd stops a run before further paid stages", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("sequential mode stops when maxCostUsd is exhausted", async () => {
+  const root = tmpRoot();
+  try {
+    let probes = 0;
+    const deps: Partial<RecursionDeps> = {
+      propose: async () => ({ edits: {}, notes: "n", attempts: 1, costUsd: 0.01 }),
+      compose: async () => {
+        throw new Error("unused");
+      },
+      runProbe: async (opts) => {
+        probes++;
+        return probeWriter()(opts);
+      },
+      judge: async () => {
+        throw new Error("judge must not run over budget");
+      },
+      reflect: async () => "",
+    };
+    const res = await runSequential({ ...INPUT(root, deps), k: 2, maxCostUsd: 0.005 });
+    assert.equal(res.ok, false);
+    assert.equal(probes, 0);
+    assert.ok(res.stages.some((s) => s.name.includes("budget")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

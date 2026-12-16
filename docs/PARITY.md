@@ -1,6 +1,6 @@
 # Feature parity: pi-harness2 vs harness2
 
-Comparison of this package (TypeScript pi port, ~5K src lines, 119 offline tests) against
+Comparison of this package (TypeScript pi port, ~5K src lines, 126 offline tests) against
 the upstream research framework `../harness2` (Python, ~13K lines, Apache-2.0), as of
 2026-07. Scope notes: the port's declared narrowing lives in
 `odd/tasks/pi-harness2-core-method.md` (non-goals: no benchmark adapters, no Python
@@ -123,9 +123,9 @@ is not wired into proposal acceptance.
    trajectory to every proposal (harness2's core behavioral-contrast ingredient).
 3. Optional: resume/completion markers if runs ever get long enough to need them.
 4. Optional: adapter-level budget identity check over `ledger.jsonl` stages.
-5. **Provide a built-in sandbox profile** (OS/container confinement): probes now REFUSE to
-   run without `H2_PROBE_SANDBOX` or an explicit `H2_ALLOW_UNSANDBOXED_PROBES=1` waiver;
-   shipping a default bwrap/container recipe is the remaining convenience gap.
+5. **Sandbox profiles beyond `auto`**: probes REFUSE to run without `H2_PROBE_SANDBOX`
+   (or `=auto` for the built-in bubblewrap profile) or an explicit
+   `H2_ALLOW_UNSANDBOXED_PROBES=1` waiver. macOS/Windows profiles are user-supplied.
 
 Keep as documented divergences (do not "fix"): single composition, no selection phase,
 LLM judge, persistent library, no benchmarks.

@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -15,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import harness2, { newRunId, parseRunArgs, resolveRunDir, runHarness } from "../src/extension.ts";
 import type { HarnessDeps } from "../src/extension.ts";
+import { loadConfig } from "../src/config.ts";
 import { emitLesson, Library } from "../src/library.ts";
 import type { ModeResult, RunInput } from "../src/recursion.ts";
 import { PI_SURFACE, readDirAll, readTree, writeTree } from "../src/tree.ts";
@@ -530,9 +532,10 @@ test("the h2_run tool reports failures with isError instead of throwing", async 
 
 /** A docs root OUTSIDE the state directory, plus a stateDir config pointing at it: keeps
  * the publish tests from ever writing into the repo's real docs/ tree. */
-function publishSetup(stateDir: string): string {
+function publishSetup(_stateDir: string): string {
   const docsRoot = mkdtempSync(join(tmpdir(), "h2-docs-"));
-  writeFileSync(join(stateDir, "config.json"), JSON.stringify({ publish: { docsDir: docsRoot } }));
+  // Absolute publish paths are user-controlled env only; repo config accepts relative paths.
+  process.env.H2_DOCS_DIR = docsRoot;
   return docsRoot;
 }
 
@@ -562,6 +565,7 @@ test("h2:publish writes the stored lesson under <docsDir>/harness2", async () =>
     assert.ok(note.message.includes(target));
     assert.ok(note.message.includes("machine-confirmed"));
   } finally {
+    delete process.env.H2_DOCS_DIR;
     rmSync(docsRoot, { recursive: true, force: true });
   }
 });
@@ -586,6 +590,7 @@ test("h2:publish reports the unverified tier when the stored lesson has no verif
     assert.equal(note.level, "info");
     assert.ok(note.message.includes("unverified"));
   } finally {
+    delete process.env.H2_DOCS_DIR;
     rmSync(docsRoot, { recursive: true, force: true });
   }
 });
@@ -604,6 +609,7 @@ test("h2:publish without a stored lesson errors and writes nothing", async () =>
     assert.ok(note.message.includes("re-run h2:run"));
     assert.ok(!existsSync(join(docsRoot, "harness2")), "nothing is written without a lesson");
   } finally {
+    delete process.env.H2_DOCS_DIR;
     rmSync(docsRoot, { recursive: true, force: true });
   }
 });
@@ -702,4 +708,113 @@ test("state hardening: symlinked run paths are refused and stale staging dirs ar
   } finally {
     rmSync(outside, { recursive: true, force: true });
   }
+});
+
+test("state hardening: h2:init creates owner-only files and dirs (POSIX)", { skip: process.platform === "win32" }, async () => {
+  const pi = fakePi();
+  const stateDir = tempState();
+  harness2(asPi(pi), { stateDir });
+  await pi.commands.get("h2:init")!.handler("", fakeCtx());
+  assert.equal(statSync(join(stateDir, "config.json")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(stateDir, "harness", "systemprompt.md")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(stateDir, "harness")).mode & 0o777, 0o700);
+});
+
+test("state hardening: h2:publish refuses symlinked docs root or target", { skip: process.platform === "win32" }, async () => {
+  const pi = fakePi();
+  const stateDir = tempState();
+  const realDocs = mkdtempSync(join(tmpdir(), "h2-docs-real-"));
+  const linkRoot = join(mkdtempSync(join(tmpdir(), "h2-docs-link-")), "docs");
+  const outside = mkdtempSync(join(tmpdir(), "h2-docs-outside-"));
+  try {
+    mkdirSync(join(stateDir, "runs", "demo", "r-x"), { recursive: true });
+    new Library(stateDir).add({
+      taskSlug: "demo",
+      tree: SEED,
+      lessons: emitLesson({ taskSlug: "demo", runId: "p-1", verdict: "pass", body: "# l" }),
+      summary: "demo",
+    });
+    symlinkSync(realDocs, linkRoot);
+    process.env.H2_DOCS_DIR = linkRoot;
+    harness2(asPi(pi), { stateDir });
+    const ctx = fakeCtx();
+    await pi.commands.get("h2:publish")!.handler("demo/r-x", ctx);
+    assert.equal(ctx.notifications.at(-1)!.level, "error");
+
+    delete process.env.H2_DOCS_DIR;
+    const pi2 = fakePi();
+    harness2(asPi(pi2), { stateDir });
+    process.env.H2_DOCS_DIR = realDocs;
+    mkdirSync(join(realDocs, "harness2"), { recursive: true });
+    symlinkSync(join(outside, "evil.md"), join(realDocs, "harness2", "demo.md"));
+    const ctx2 = fakeCtx();
+    await pi2.commands.get("h2:publish")!.handler("demo/r-x", ctx2);
+    assert.equal(ctx2.notifications.at(-1)!.level, "error");
+    assert.ok(!existsSync(join(outside, "evil.md")));
+  } finally {
+    delete process.env.H2_DOCS_DIR;
+    rmSync(realDocs, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+    rmSync(dirname(linkRoot), { recursive: true, force: true });
+  }
+});
+
+test("state hardening: h2:adopt refuses a symlinked harness directory", { skip: process.platform === "win32" }, async () => {
+  const pi = fakePi();
+  const stateDir = tempState();
+  const outside = mkdtempSync(join(tmpdir(), "h2-harness-out-"));
+  try {
+    mkdirSync(join(stateDir, "harness"), { recursive: true });
+    writeTree(PI_SURFACE, SEED, join(outside, "h"));
+    rmSync(join(stateDir, "harness"), { recursive: true, force: true });
+    symlinkSync(join(outside, "h"), join(stateDir, "harness"));
+    mkdirSync(join(stateDir, "runs", "demo", "r-1"), { recursive: true });
+    writeTree(PI_SURFACE, SEED, join(stateDir, "runs", "demo", "r-1", "final"));
+    harness2(asPi(pi), { stateDir });
+    const ctx = fakeCtx();
+    await pi.commands.get("h2:adopt")!.handler("demo/r-1", ctx);
+    assert.equal(ctx.notifications.at(-1)!.level, "error");
+    assert.ok(ctx.notifications.at(-1)!.message.includes("symlink"));
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("runHarness threads env-only security knobs into the run input", async () => {
+  process.env.H2_MAX_COST_USD = "1.5";
+  process.env.H2_PROBE_SANDBOX = "auto";
+  process.env.H2_ALLOW_UNSANDBOXED_PROBES = "1";
+  try {
+    const stateDir = tempState();
+    await seedHarness(stateDir, SEED);
+    const { deps, captured } = runDeps();
+    await runHarness({ task: "t", stateDir }, deps);
+    const input = captured()!;
+    assert.equal(input.maxCostUsd, 1.5);
+    assert.equal(input.allowUnsandboxed, true);
+    assert.ok(input.sandbox?.includes("bwrap"));
+  } finally {
+    delete process.env.H2_MAX_COST_USD;
+    delete process.env.H2_PROBE_SANDBOX;
+    delete process.env.H2_ALLOW_UNSANDBOXED_PROBES;
+  }
+});
+
+test("the h2_run gate can be enabled through the config seam", async () => {
+  delete process.env.H2_ALLOW_MODEL_RUNS;
+  const pi = fakePi();
+  const stateDir = tempState();
+  await seedHarness(stateDir, SEED);
+  const base = runDeps();
+  const deps: Partial<HarnessDeps> = {
+    ...base.deps,
+    loadConfig: (dir) => ({ ...loadConfig(dir), allowModelRuns: true }),
+  };
+  harness2(asPi(pi), { stateDir, deps });
+  const res = (await pi.tools.get("h2_run")!.execute("c", { task: "t" }, undefined, undefined, fakeCtx())) as {
+    isError?: boolean;
+    details: { ok: boolean };
+  };
+  assert.notEqual(res.isError, true);
+  assert.equal(res.details.ok, true);
 });

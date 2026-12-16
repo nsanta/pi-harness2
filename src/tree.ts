@@ -250,18 +250,18 @@ export function writeTree(
   for (const a of surface.alwaysOn) {
     const p = join(dest, a);
     mkdirSync(dirname(p), { recursive: true });
-    if (!(a in tree) && !existsSync(p)) writeFileSync(p, "", "utf8");
+    if (!(a in tree) && !existsSync(p)) writeFileSync(p, "", { encoding: "utf8", mode: 0o600 });
   }
   for (const [rel, content] of Object.entries(tree)) {
     const p = join(dest, ...normalizeRel(rel).split("/"));
     mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, content ?? "", "utf8");
+    writeFileSync(p, content ?? "", { encoding: "utf8", mode: 0o600 });
   }
   if (withStubs) {
     for (const [rel, body] of surface.stubs) {
       const p = join(dest, ...rel.split("/"));
       mkdirSync(dirname(p), { recursive: true });
-      if (!existsSync(p)) writeFileSync(p, body, "utf8");
+      if (!existsSync(p)) writeFileSync(p, body, { encoding: "utf8", mode: 0o600 });
     }
   }
   return dest;
@@ -272,8 +272,8 @@ export function writeTree(
 export function writeFilesTree(tree: Tree, dest: string): void {
   for (const [rel, content] of Object.entries(tree)) {
     const target = join(dest, ...normalizeRel(rel).split("/"));
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content, "utf8");
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    writeFileSync(target, content, { encoding: "utf8", mode: 0o600 });
   }
 }
 

@@ -7,7 +7,8 @@
     "test": "node --experimental-strip-types --test \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src test",
-    "coverage": "node --experimental-strip-types --test --experimental-test-coverage \"test/*.test.ts\""
+    "coverage": "node --experimental-strip-types --test --experimental-test-coverage --test-coverage-lines=85 --test-coverage-branches=70 --test-coverage-functions=85 \"test/*.test.ts\"",
+    "smoke": "node --experimental-strip-types --test test/smoke.test.ts"
   },
   "engines": {
     "node": ">=22"

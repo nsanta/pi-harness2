@@ -627,6 +627,7 @@ async function cmdPublish(
   }
   const load = deps.loadConfig ?? loadConfig;
   const docsRoot = resolve(resolveDocsDir(load(stateDir)));
+  assertNotSymlink(docsRoot, "docs directory");
   const target = contained(docsRoot, "harness2", `${safeSegment(resolved.taskSlug, "task slug")}.md`);
   writeFileAtomic(target, lesson);
   const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(lesson)?.[1] ?? "";

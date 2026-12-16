@@ -233,6 +233,8 @@ export interface ReflectInput {
   signal?: AbortSignal;
   /** Channel dependency; defaults to callChannel. */
   channel?: typeof callChannel;
+  /** Optional cost callback: invoked with the channel spend even on a failed reflection. */
+  onCost?: (costUsd: number) => void;
 }
 
 /** Distill one run's lessons. NEVER throws and NEVER returns a fake answer: on a channel
@@ -254,6 +256,7 @@ export async function reflect(input: ReflectInput): Promise<string> {
   } catch {
     return "";
   }
+  input.onCost?.(reply.costUsd);
   if (!reply.ok) return "";
   try {
     const obj: unknown = JSON.parse(reply.text);

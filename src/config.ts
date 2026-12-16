@@ -4,11 +4,32 @@
  * zero or fall back to a default the user did not choose. */
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 /** Method constants. */
 export const TRANSPORT_ATTEMPTS = 2;
 export const PROPOSER_CONCURRENCY = 2;
+
+/** Built-in Linux sandbox profile used by `H2_PROBE_SANDBOX=auto`: bubblewrap with a
+ * read-only host root, a writable bind of the staged workspace, and no network. */
+export const BWRAP_SANDBOX: readonly string[] = [
+  "bwrap",
+  "--ro-bind",
+  "/",
+  "/",
+  "--dev",
+  "/dev",
+  "--proc",
+  "/proc",
+  "--bind",
+  "{workspace}",
+  "{workspace}",
+  "--chdir",
+  "{workspace}",
+  "--unshare-net",
+  "--die-with-parent",
+  "--",
+];
 
 /** Upper bound on the recursion budget k: a run makes O(k) real model calls, so an
  * unbounded k is a cost/DoS lever (especially from the model-callable h2_run tool). */
@@ -227,13 +248,23 @@ function asDocsDir(source: string, key: string, value: unknown): string {
   return value;
 }
 
+/** Repo-local publish.docsDir: must be a relative path under the working directory, so a
+ * committed config cannot direct writes to an absolute host path. */
+function asDocsDirFile(source: string, key: string, value: unknown): string {
+  const s = asDocsDir(source, key, value);
+  if (isAbsolute(s) || /^[A-Za-z]:/.test(s) || s.startsWith("\\")) {
+    throw fail(source, key, value, "a relative path (set H2_DOCS_DIR for absolute paths)");
+  }
+  return s;
+}
+
 function asPublish(source: string, key: string, value: unknown): { docsDir?: string } {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw fail(source, key, value, "an object with an optional docsDir");
   }
   const docsDir = (value as Record<string, unknown>)["docsDir"];
   if (docsDir === undefined) return {};
-  return { docsDir: asDocsDir(source, `${key}.docsDir`, docsDir) };
+  return { docsDir: asDocsDirFile(source, `${key}.docsDir`, docsDir) };
 }
 
 type Validator<T> = (source: string, key: string, value: unknown) => T;
@@ -285,13 +316,19 @@ const ENV_KEYS: Record<string, (source: string, key: string, raw: string) => Kno
     }
     return n;
   },
-  H2_DOCS_DIR: (source, key, raw) => ({ docsDir: asDocsDir(source, key, raw) }),
+  H2_DOCS_DIR: (source, key, raw) => ({ docsDir: asDocsDir(source, key, raw as string) }),
   H2_PROBE_SANDBOX: (source, key, raw) => {
+    if (raw === "auto") return [...BWRAP_SANDBOX];
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      throw fail(source, key, raw, 'a JSON array of argv tokens, e.g. ["bwrap","--","{workspace}"]');
+      throw fail(
+        source,
+        key,
+        raw,
+        'a JSON array of argv tokens or "auto", e.g. ["bwrap","--","{workspace}"]',
+      );
     }
     if (!Array.isArray(parsed) || parsed.some((t) => typeof t !== "string" || t === "" || t.includes("\0"))) {
       throw fail(source, key, raw, "a JSON array of non-empty strings without NUL");

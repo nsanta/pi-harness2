@@ -179,6 +179,7 @@ test("reflect returns lessons; any failure returns empty, never throws", async (
     attempts: 1,
   };
   const calls: CallChannelOptions[] = [];
+  const costs: number[] = [];
   const lessons = await reflect({
     task: "t",
     trajectory: "traj",
@@ -189,8 +190,10 @@ test("reflect returns lessons; any failure returns empty, never throws", async (
       calls.push(opts);
       return good;
     },
+    onCost: (c) => costs.push(c),
   });
   assert.equal(lessons, "# shared lesson");
+  assert.deepEqual(costs, [0.01]);
   assert.ok(calls[0]!.system.includes("VERBATIM"));
   assert.ok(calls[0]!.mission.includes("# THE FINAL HARNESS"));
 

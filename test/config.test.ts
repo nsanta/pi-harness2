@@ -326,3 +326,22 @@ test("hardening: env-only security knobs parse and reject bad values", async () 
     assert.equal(cfg.allowUnsandboxedProbes, false);
   });
 });
+
+test("hardening: repo config docsDir must be relative; env may be absolute; sandbox auto", async () => {
+  withEnv({}, () => {
+    const dir = tempState();
+    for (const bad of ["/tmp/out", "C:\\out", "\\\\server\\share"]) {
+      writeFileSync(join(dir, "config.json"), JSON.stringify({ publish: { docsDir: bad } }));
+      assert.throws(() => loadConfig(dir), /publish\.docsDir/);
+    }
+  });
+  withEnv({ H2_DOCS_DIR: "/tmp/elsewhere" }, () => {
+    assert.equal(loadConfig(tempState()).publish?.docsDir, "/tmp/elsewhere");
+  });
+  withEnv({ H2_PROBE_SANDBOX: "auto" }, () => {
+    const sandbox = loadConfig(tempState()).probeSandbox;
+    assert.equal(sandbox[0], "bwrap");
+    assert.ok(sandbox.includes("--unshare-net"));
+    assert.ok(sandbox.includes("{workspace}"));
+  });
+});

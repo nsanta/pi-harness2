@@ -86,6 +86,14 @@ and `H2_MAX_COST_USD` caps channel spend per run. Failures surface as `isError` 
 | `mode` | `H2_MODE` | `parallel` | `parallel` (wide) or `sequential` (deep) |
 | `wallSeconds` | `H2_WALL_SECONDS` | `900` | Per-probe wall timeout; the child is killed on expiry |
 | `piBin` | `H2_PI_BIN` | `pi` | Binary used for probes and channel calls (tests use a stub) |
+| *(env only)* | `H2_PROBE_SANDBOX` | `[]` | JSON argv prefix wrapping each probe, or `auto` for the built-in bubblewrap profile (`{workspace}` substituted, no network) |
+| *(env only)* | `H2_ALLOW_UNSANDBOXED_PROBES` | `false` | `1`/`true` waives the probe sandbox requirement |
+| *(env only)* | `H2_ALLOW_MODEL_RUNS` | `false` | `1`/`true` lets the model call the `h2_run` tool |
+| *(env only)* | `H2_MAX_COST_USD` | none | Per-run channel-cost ceiling; skips further paid stages once reached |
+
+Security knobs are env-only: a repo-local `config.json` cannot disable the sandbox, enable
+model-initiated runs, lift the cost cap, or publish outside the working directory with an
+absolute `docsDir`.
 
 Invalid values throw naming the variable and the offending bytes — nothing silently
 falls back.
@@ -188,13 +196,12 @@ compounding across tasks.
 │   └── scripts/check_schema.py
 ├── library/customers-audit/  # adopted tree snapshot + lessons.md
 ├── runs/customer-csv-audit/  # grouped by task slug; per run: stream.jsonl,
-│   └── r-20260714-a1b2/      # trajectory.md, stages.json, report.md, final/
-│                             # report.md, final/
+│   └── r-20260714-a1b2c3d4/  # trajectory.md, stages.json, report.md, final/
 ├── ledger.jsonl              # one stage row per line, append-only
 └── config.json
 ```
 
-Roll back any time: `cp .harness2/harness.bak-r-20260714-a1b2/* .harness2/harness/`.
+Roll back any time: `cp .harness2/harness.bak-r-20260714-a1b2c3d4/* .harness2/harness/`.
 
 ## Writing good tasks
 

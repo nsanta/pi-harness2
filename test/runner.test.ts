@@ -13,7 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { piLaunchArgv, renderTrajectory, runProbe, stageWorkspace } from "../src/runner.ts";
+import {
+  piLaunchArgv,
+  renderTrajectory,
+  runProbe,
+  sandboxArgv,
+  stageWorkspace,
+} from "../src/runner.ts";
 import { PI_SURFACE } from "../src/tree.ts";
 import type { Tree } from "../src/types.ts";
 
@@ -207,7 +213,19 @@ test("runProbe captures the stub stream offline and returns the probe artifacts"
   }
 });
 
-test("sandboxArgv substitutes {workspace} and prepends the sandbox prefix", async () => {
+test("sandboxArgv substitutes {workspace} and prepends the sandbox prefix", () => {
+  assert.deepEqual(sandboxArgv(undefined, "/ws", ["pi", "--print"]), ["pi", "--print"]);
+  assert.deepEqual(sandboxArgv([], "/ws", ["pi"]), ["pi"]);
+  assert.deepEqual(
+    sandboxArgv(["bwrap", "--bind", "{workspace}", "{workspace}", "--"], "/ws", ["pi", "--x"]),
+    ["bwrap", "--bind", "/ws", "/ws", "--", "pi", "--x"],
+  );
+});
+
+test(
+  "runProbe runs the probe behind the configured sandbox wrapper",
+  { skip: process.platform === "win32" ? "the offline stub is a POSIX shebang script" : false },
+  async () => {
   const dir = tempDir("h2-sandbox-");
   try {
     const wrapper = join(dir, "sandbox.mjs");
@@ -249,4 +267,6 @@ process.exit(r.status ?? 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+  },
+);
+

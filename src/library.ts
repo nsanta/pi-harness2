@@ -230,6 +230,8 @@ export interface ReflectInput {
   wallSeconds: number;
   /** pi binary override, passed through to the channel. */
   piBin?: string;
+  /** Optional cancellation signal. */
+  signal?: AbortSignal;
   /** Channel dependency; defaults to callChannel. */
   channel?: typeof callChannel;
 }
@@ -248,6 +250,7 @@ export async function reflect(input: ReflectInput): Promise<string> {
       model: input.model,
       wallSeconds: input.wallSeconds,
       piBin: input.piBin,
+      signal: input.signal,
     });
   } catch {
     return "";

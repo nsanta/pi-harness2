@@ -44,6 +44,8 @@ export interface JudgeInput {
   wallSeconds: number;
   /** pi binary override, passed through to the channel. */
   piBin?: string;
+  /** Optional cancellation signal. */
+  signal?: AbortSignal;
   /** Channel dependency; defaults to callChannel. */
   channel?: typeof callChannel;
 }
@@ -153,6 +155,7 @@ export async function judge(input: JudgeInput): Promise<Judgement> {
       model: input.model,
       wallSeconds: input.wallSeconds,
       piBin: input.piBin,
+      signal: input.signal,
     });
   } catch (e) {
     return unavailableJudgement(`the judge channel threw: ${errText(e)}`);

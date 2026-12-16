@@ -84,6 +84,21 @@ Invalid values fail loudly with the offending key or variable named.
 - **Adopt is explicit and reversible** — the previous tree is backed up once at
   `harness.bak-<runid>` before replacement.
 
+## Security notes
+
+- **Child environment is allowlisted** — channel calls and probes receive only safe shell
+  variables plus the provider credentials for the chosen model (`CHILD_ENV_ALLOW`); other
+  host secrets are dropped.
+- **Run references and publish targets are contained** — `h2:adopt`, `h2:report` and
+  `h2:publish` reject path-separator/traversal references; the publish target is proven
+  under the resolved `docsDir`, and `docsDir` rejects `..` segments.
+- **Repo config cannot select a path executable** — `<stateDir>/config.json` accepts only a
+  bare `piBin` name on `PATH`; absolute paths are honored only via the user-controlled
+  `H2_PI_BIN` environment variable.
+- **Probes are not sandboxed** — they run model-authored scripts with `--approve` under your
+  user account. Run the harness in a container/VM with limited filesystem and network access
+  when tasks or repositories are untrusted.
+
 ## Honest limitations
 
 - **c5 subagents are stubbed** — the tree carries `sub_agents/README.md` prose only.

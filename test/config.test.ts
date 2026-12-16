@@ -246,3 +246,16 @@ test("hardening: k is capped, docsDir cannot traverse, child env is allowlisted"
   assert.equal(env["GITHUB_TOKEN"], undefined);
   assert.equal(env["CUSTOM_SECRET"], undefined);
 });
+
+test("hardening: repo config cannot set piBin to a path; env may", async () => {
+  withEnv({}, () => {
+    const dir = tempState();
+    for (const bad of ["../evil", "/bin/sh", "nested/pi", ".", "..", ""]) {
+      writeFileSync(join(dir, "config.json"), JSON.stringify({ piBin: bad }));
+      assert.throws(() => loadConfig(dir), /piBin/);
+    }
+  });
+  withEnv({ H2_PI_BIN: "/usr/local/bin/pi" }, () => {
+    assert.equal(loadConfig(tempState()).piBin, "/usr/local/bin/pi");
+  });
+});

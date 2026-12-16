@@ -189,6 +189,23 @@ function asKEnv(source: string, key: string, raw: unknown): number {
   return n;
 }
 
+/** A repo-local config.json is untrusted input: piBin must name an executable on PATH,
+ * never a path controlled by the repository (which would be arbitrary code execution). */
+function asPiBinFile(source: string, key: string, value: unknown): string {
+  const s = asString(source, key, value);
+  if (s === "" || s.trim() !== s || s.includes("\0") || /[\\/]/.test(s) || s === "." || s === "..") {
+    throw fail(source, key, value, "a bare executable name on PATH (no path separators)");
+  }
+  return s;
+}
+
+function asPiBinEnv(source: string, key: string, raw: unknown): string {
+  if (typeof raw !== "string" || raw.trim() === "" || raw.includes("\0")) {
+    throw fail(source, key, raw, "a non-empty executable name or path");
+  }
+  return raw;
+}
+
 function asPositiveNumber(source: string, key: string, value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     throw fail(source, key, value, "a finite number > 0");
@@ -238,7 +255,7 @@ const FILE_KEYS: Record<string, Validator<KnownValue>> = {
   k: asK,
   mode: asMode,
   wallSeconds: asPositiveNumber,
-  piBin: asString,
+  piBin: asPiBinFile,
   domain: asString,
   seed: asSeed,
   tag: asTag,
@@ -248,7 +265,7 @@ const FILE_KEYS: Record<string, Validator<KnownValue>> = {
 const ENV_KEYS: Record<string, Validator<KnownValue>> = {
   H2_CHANNEL_MODEL: asString,
   H2_SOLVER_MODEL: asString,
-  H2_PI_BIN: asString,
+  H2_PI_BIN: asPiBinEnv,
   H2_DOMAIN: asString,
   H2_TAG: asTag,
   // Numeric env validators parse the raw string themselves so failures name the exact

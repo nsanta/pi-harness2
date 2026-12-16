@@ -156,6 +156,7 @@ function runOnce(
   wallMs: number,
   cwd: string,
   env: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<{ code: number | null; stdout: string }> {
   return new Promise((resolve) => {
     const [bin = "pi", ...args] = argv;
@@ -168,10 +169,16 @@ function runOnce(
     let stdout = "";
     let settled = false;
     const wall = setTimeout(() => killTree(child), wallMs);
+    const onAbort = (): void => killTree(child);
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
       clearTimeout(wall);
+      signal?.removeEventListener("abort", onAbort);
       resolve({ code, stdout });
     };
     child.stdout?.on("data", (chunk: Buffer) => {
@@ -289,6 +296,8 @@ export interface CallSessionOptions {
   auditDir?: string | null;
   /** pi binary override; tests point this at the offline stub. */
   piBin?: string;
+  /** Optional cancellation signal: aborts the child session. */
+  signal?: AbortSignal;
 }
 
 /** One session (Proposer.call): cached when the audit dir holds the same fingerprint,
@@ -358,7 +367,7 @@ export async function callSession(opts: CallSessionOptions): Promise<Reply> {
         ...(opts.system ? ["--system-prompt", opts.system] : []),
         opts.mission,
       ];
-      const { code, stdout } = await runOnce(argv, wall * 1000, tmp, env);
+      const { code, stdout } = await runOnce(argv, wall * 1000, tmp, env, opts.signal);
       spentUsd += costUsdOf(stdout);
       const text = code === 0 ? (parsePiJson(stdout) ?? "") : "";
       if (!text.trim()) {
@@ -457,6 +466,7 @@ export async function callChannel(opts: {
   wallSeconds: number;
   cwd?: string;
   piBin?: string;
+  signal?: AbortSignal;
 }): Promise<ChannelReply> {
   const argv = [
     opts.piBin ?? "pi",
@@ -479,6 +489,7 @@ export async function callChannel(opts: {
       opts.wallSeconds * 1000,
       opts.cwd ?? tmpdir(),
       scrubEnv(undefined, { keep: providerKeys(opts.model) }),
+      opts.signal,
     );
     lastRaw = stdout;
     spent += costUsdOf(stdout);

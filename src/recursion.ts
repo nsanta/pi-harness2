@@ -282,6 +282,7 @@ async function reflectAndStore(
       model: input.models.channel,
       wallSeconds: input.wallSeconds,
       piBin: input.piBin,
+      signal: input.signal,
     });
     if (lessons) {
       new Library(input.stateDir).add({
@@ -332,6 +333,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
         model: models.channel,
         wallSeconds,
         piBin,
+        signal: input.signal,
       });
       stages.push(stage(`propose-${name}`, true, p.attempts, p.costUsd, p.notes));
       proposedEdits = p.edits;
@@ -372,6 +374,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
         model: models.channel,
         wallSeconds,
         piBin,
+        signal: input.signal,
       });
     } catch (e) {
       judgement = unavailableJudgement(errText(e));
@@ -419,6 +422,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
         model: models.channel,
         wallSeconds,
         piBin,
+        signal: input.signal,
       });
       stages.push(stage("compose", true, comp.attempts, comp.costUsd, comp.notes));
       finalTree = comp.tree;
@@ -484,6 +488,7 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
         model: models.channel,
         wallSeconds,
         piBin,
+        signal: input.signal,
       });
       stages.push(stage(`${name}-propose`, true, p.attempts, p.costUsd, p.notes));
       candidateTree = applyEdits(current, p.edits);
@@ -523,6 +528,7 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
         model: models.channel,
         wallSeconds,
         piBin,
+        signal: input.signal,
       });
     } catch (e) {
       judgement = unavailableJudgement(errText(e));

@@ -58,3 +58,29 @@ test("parsePiJson extracts fenced, prose-wrapped and nested JSON, rejects garbag
   assert.equal(parsePiJson("no structured answer here"), null);
   assert.equal(parsePiJson('{"a": 1'), null);
 });
+
+test("callChannel aborts a hanging child when the signal fires", { skip: stubSkip }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "h2-hangbin-"));
+  const hangBin = join(dir, "hang-pi.mjs");
+  writeFileSync(hangBin, "#!/usr/bin/env node\nsetTimeout(() => {}, 60000);\n");
+  chmodSync(hangBin, 0o755);
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 100);
+  try {
+    const t0 = Date.now();
+    const reply = await callChannel({
+      mission: "m",
+      system: "s",
+      model: "m",
+      wallSeconds: 30,
+      piBin: hangBin,
+      signal: ac.signal,
+    });
+    clearTimeout(timer);
+    assert.equal(reply.ok, false);
+    assert.ok(Date.now() - t0 < 8000, "abort kills the child instead of waiting the wall");
+  } finally {
+    clearTimeout(timer);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

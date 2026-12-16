@@ -46,6 +46,8 @@ export type ProposeInput = ProposeMissionInput & {
   wallSeconds: number;
   /** pi binary override, passed through to the channel. */
   piBin?: string;
+  /** Optional cancellation signal. */
+  signal?: AbortSignal;
   /** Channel dependency; defaults to callChannel. */
   channel?: typeof callChannel;
 };
@@ -64,6 +66,7 @@ export type ComposeInput = ComposeMissionInput & {
   model: string;
   wallSeconds: number;
   piBin?: string;
+  signal?: AbortSignal;
   channel?: typeof callChannel;
 };
 
@@ -146,7 +149,7 @@ function listProblems(problems: string[]): string {
  * reasons to the system prompt. `validate` returns the surface violations of the proposal. */
 async function runEdits(
   mission: string,
-  opts: Pick<ProposeInput, "model" | "wallSeconds" | "piBin" | "channel">,
+  opts: Pick<ProposeInput, "model" | "wallSeconds" | "piBin" | "channel" | "signal">,
   validate: (edits: Tree) => string[],
 ): Promise<{ payload: Tree; notes: string; attempts: number; costUsd: number }> {
   const call = opts.channel ?? callChannel;
@@ -162,6 +165,7 @@ async function runEdits(
       model: opts.model,
       wallSeconds: opts.wallSeconds,
       piBin: opts.piBin,
+      signal: opts.signal,
     });
     spent += reply.costUsd;
     const parsed = parseEdits(reply);

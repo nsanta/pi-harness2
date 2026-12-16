@@ -31,6 +31,7 @@ import {
   type Judgement,
   type Verdict,
 } from "./judge.ts";
+import { PROPOSER_CONCURRENCY } from "./config.ts";
 import { emitLesson, Library, reflect, slugify } from "./library.ts";
 import { compose, propose, ProposerError } from "./proposer.ts";
 import { renderTrajectory, runProbe, stageWorkspace } from "./runner.ts";
@@ -290,6 +291,27 @@ async function reflectAndStore(
   }
 }
 
+/** Run `worker` over `items` with at most `limit` in flight, preserving input order in the
+ * returned results (so stage/candidate ordering stays deterministic regardless of timing). */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const run = async (): Promise<void> => {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index]!, index);
+    }
+  };
+  const width = Math.max(1, Math.min(Math.trunc(limit), items.length));
+  await Promise.all(Array.from({ length: width }, () => run()));
+  return results;
+}
+
 /** WIDTH: k general + k domain candidates from shared evidence, one composition over the
  * graded ones. ok requires at least one judged candidate AND a successful compose. */
 export async function runParallel(input: RunInput): Promise<ModeResult> {
@@ -301,33 +323,37 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
   const fellBack: string[] = [];
   const candidates: Candidate[] = [];
   const slots = poolSlots(k);
-  for (let i = 0; i < slots.length; i++) {
-    const variant = slots[i]!.variant;
+  interface SlotResult {
+    stages: Stage[];
+    fellBack: string[];
+    candidate: Candidate | null;
+  }
+  const runSlot = async (variant: string, i: number): Promise<SlotResult> => {
     // Per-variant index (general-1..k, domain-1..k), matching the Python label convention.
     const idx = (i % k) + 1;
     const name = `${variant}-${idx}`;
     const runId = `${randomUUID().slice(0, 8)}-${variant}-${idx}`;
-    let candidateTree: Tree;
+    const slotStages: Stage[] = [];
     let proposedEdits: Tree;
+    let candidateTree: Tree;
     try {
       const p = await deps.propose({
         task,
         baseTree,
         candidates: input.experience ? [{ label: "experience", trajectory: input.experience }] : [],
-        lens: variant,
+        lens: variant as "general" | "domain",
         model: models.channel,
         wallSeconds,
         piBin,
         signal: input.signal,
       });
-      stages.push(stage(`propose-${name}`, true, p.attempts, p.costUsd, p.notes));
+      slotStages.push(stage(`propose-${name}`, true, p.attempts, p.costUsd, p.notes));
       proposedEdits = p.edits;
       candidateTree = applyEdits(baseTree, p.edits);
     } catch (e) {
       const { attempts, costUsd } = proposerAudit(e);
-      stages.push(stage(`propose-${name}`, false, attempts, costUsd, errText(e)));
-      fellBack.push(name);
-      continue;
+      slotStages.push(stage(`propose-${name}`, false, attempts, costUsd, errText(e)));
+      return { stages: slotStages, fellBack: [name], candidate: null };
     }
     let outcome: ProbeOutcome;
     try {
@@ -344,11 +370,12 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
         candidateTree,
         runId,
       );
-      stages.push(stage(`probe-${name}`, outcome.exitCode === 0, 1, 0, `exit ${outcome.exitCode}`));
+      slotStages.push(
+        stage(`probe-${name}`, outcome.exitCode === 0, 1, 0, `exit ${outcome.exitCode}`),
+      );
     } catch (e) {
-      stages.push(stage(`probe-${name}`, false, 0, 0, errText(e)));
-      fellBack.push(name);
-      continue;
+      slotStages.push(stage(`probe-${name}`, false, 0, 0, errText(e)));
+      return { stages: slotStages, fellBack: [name], candidate: null };
     }
     let judgement: Judgement;
     try {
@@ -364,7 +391,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
     } catch (e) {
       judgement = unavailableJudgement(errText(e));
     }
-    stages.push(
+    slotStages.push(
       stage(
         `judge-${name}`,
         judgement.verdict !== "unavailable",
@@ -373,14 +400,30 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
         `${judgement.verdict} ${judgement.score}`,
       ),
     );
-    candidates.push({
-      name,
-      runId,
-      edits: proposedEdits,
-      trajectory: outcome.trajectory,
-      deliverable: outcome.deliverable,
-      judgement,
-    });
+    return {
+      stages: slotStages,
+      fellBack: [],
+      candidate: {
+        name,
+        runId,
+        edits: proposedEdits,
+        trajectory: outcome.trajectory,
+        deliverable: outcome.deliverable,
+        judgement,
+      },
+    };
+  };
+  // Bounded fan-out across slots; results are flattened in slot order so stages, ledger
+  // rows and candidate order stay identical to the sequential loop.
+  const slotResults = await mapWithConcurrency(
+    slots.map((slot) => slot.variant),
+    PROPOSER_CONCURRENCY,
+    (variant, i) => runSlot(variant, i),
+  );
+  for (const r of slotResults) {
+    stages.push(...r.stages);
+    fellBack.push(...r.fellBack);
+    if (r.candidate) candidates.push(r.candidate);
   }
   // Stable score sort (ties keep slot order), then graded-first: the top of the result is
   // the best JUDGED candidate, and "unavailable" candidates are excluded from compose --

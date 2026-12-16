@@ -28,7 +28,7 @@ not applicable (declared non-goal).
 | Reflection payload | structured `{cue, lesson, evidence, confidence}` + edits.md | free-form lessons.md + OKF frontmatter (`emitLesson`) | ⚠️ different shape; frontmatter is a TS extra |
 | Diversity census (pairwise line-Jaccard over candidates) | `tree.diversity`, recorded on result | `tree.diversity` helper exists, not recorded on result | ⚠️ |
 | Budget identity ledger (R=4k rollouts, P=3k stages, duplicate-label assert) | `core/ledger.py assert_identity` | `ledger.ts` implements R/P/`assertIdentity`; runs write flat `ledger.jsonl` rows and do not invoke it | ⚠️ |
-| Concurrency | ThreadPoolExecutor everywhere (propose/rollout/judge widths, domain parallel) | strictly sequential loops | ❌ wall-clock cost |
+| Concurrency | ThreadPoolExecutor everywhere (propose/rollout/judge widths, domain parallel) | parallel slots fan out with a bounded width (`PROPOSER_CONCURRENCY`=2); sequential mode stays serial | ⚠️ partial |
 
 ## 2. Tree validation (the silent-failure guardrails)
 
@@ -121,12 +121,10 @@ is not wired into proposal acceptance.
    tree a user adopts has never been executed.
 2. **Add a base-rollout contrast**: run the unmodified harness once and feed that
    trajectory to every proposal (harness2's core behavioral-contrast ingredient).
-3. **Concurrent probes** (`Promise.all` with a width cap) — 2k serial probes dominate
-   wall-clock; harness2 fans out.
-4. **Wire the budget identity check** (`ledger.assertIdentity` exists but runs don't
+3. **Wire the budget identity check** (`ledger.assertIdentity` exists but runs don't
    record through `Ledger`) and `autotrigger`/`diversity` into the run flow.
-5. Optional: runmark-style completion markers if runs ever get long enough to need resume.
-6. **Sandbox probes** (OS/container confinement): env allowlisting is done, but probes still
+4. Optional: runmark-style completion markers if runs ever get long enough to need resume.
+5. **Sandbox probes** (OS/container confinement): env allowlisting is done, but probes still
    run model-authored content with `--approve` under the user account.
 
 Keep as documented divergences (do not "fix"): single composition, no selection phase,

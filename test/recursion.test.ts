@@ -468,3 +468,51 @@ test("an explicit input.taskSlug overrides slugify(task) for archives and ledger
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("runParallel fans out slots with a bounded width and keeps deterministic stage order", async () => {
+  const root = tmpRoot();
+  try {
+    let active = 0;
+    let maxActive = 0;
+    const deps: Partial<RecursionDeps> = {
+      propose: async (input: ProposeInput) => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 10));
+        active--;
+        return {
+          edits: { [`scripts/${input.lens}_helper.py`]: "x\n" },
+          notes: "n",
+          attempts: 1,
+          costUsd: 0.01,
+        };
+      },
+      compose: async (input: ComposeInput) => ({
+        tree: input.baseTree,
+        notes: "k",
+        attempts: 1,
+        costUsd: 0.02,
+      }),
+      runProbe: probeWriter(),
+      judge: async () => ({
+        verdict: "pass",
+        score: 0.9,
+        evidence: ["e"],
+        notes: "",
+        costUsd: 0.005,
+      }),
+      reflect: async () => "",
+    };
+    const res = await runParallel({ ...INPUT(root, deps), k: 2 });
+    assert.equal(maxActive, 2, "at most PROPOSER_CONCURRENCY slots run at once");
+    assert.deepEqual(
+      res.stages
+        .filter((s) => s.name.startsWith("propose-"))
+        .map((s) => s.name),
+      ["propose-general-1", "propose-general-2", "propose-domain-1", "propose-domain-2"],
+    );
+    assert.equal(res.stages.length, 14);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

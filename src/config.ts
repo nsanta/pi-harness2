@@ -107,6 +107,7 @@ export const SECURITY_DEFAULTS = {
   allowUnsandboxedProbes: false,
   allowModelRuns: false,
   maxCostUsd: null as number | null,
+  probeCostEstimateUsd: 1 as number,
 };
 
 export type EnvOnlyKey = keyof typeof SECURITY_DEFAULTS;
@@ -169,6 +170,9 @@ export interface HarnessConfig {
   /** Hard ceiling on a single run's accumulated channel cost in USD (H2_MAX_COST_USD);
    * null means no ceiling. */
   maxCostUsd: number | null;
+  /** Reserved headroom (USD) checked before starting a probe so concurrent probes cannot
+   * blow past maxCostUsd unnoticed (H2_PROBE_COST_ESTIMATE_USD, default 1). */
+  probeCostEstimateUsd: number;
   /** Optional publish settings. h2:publish is the ONLY feature allowed to write outside
    * the state directory, and only when that command runs; docsDir defaults to
    * DEFAULT_DOCS_DIR when absent. Kept out of CONFIG_DEFAULTS, so the seeded config.json
@@ -344,6 +348,13 @@ const ENV_KEYS: Record<string, (source: string, key: string, raw: string) => Kno
     }
     return n;
   },
+  H2_PROBE_COST_ESTIMATE_USD: (source, key, raw) => {
+    const n = Number(raw);
+    if (raw.trim() === "" || !Number.isFinite(n) || n < 0) {
+      throw fail(source, key, raw, "a finite number >= 0");
+    }
+    return n;
+  },
 };
 
 function asBoolEnv(source: string, key: string, raw: string): boolean {
@@ -433,4 +444,5 @@ const ENV_TO_CONFIG: Record<string, keyof Omit<HarnessConfig, "stateDir">> = {
   H2_ALLOW_UNSANDBOXED_PROBES: "allowUnsandboxedProbes",
   H2_ALLOW_MODEL_RUNS: "allowModelRuns",
   H2_MAX_COST_USD: "maxCostUsd",
+  H2_PROBE_COST_ESTIMATE_USD: "probeCostEstimateUsd",
 };

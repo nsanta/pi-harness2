@@ -154,6 +154,7 @@ export async function runHarness(
     sandbox: config.probeSandbox,
     allowUnsandboxed: config.allowUnsandboxedProbes,
     maxCostUsd: config.maxCostUsd,
+    probeCostEstimateUsd: config.probeCostEstimateUsd,
     signal: input.signal,
   });
   const runDir = join(stateDir, "runs", taskSlug, runId);

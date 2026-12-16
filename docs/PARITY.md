@@ -1,6 +1,6 @@
 # Feature parity: pi-harness2 vs harness2
 
-Comparison of this package (TypeScript pi port, ~5K src lines, 126 offline tests) against
+Comparison of this package (TypeScript pi port, ~5K src lines, 130 offline tests + opt-in real-pi smoke) against
 the upstream research framework `../harness2` (Python, ~13K lines, Apache-2.0), as of
 2026-07. Scope notes: the port's declared narrowing lives in
 `odd/tasks/pi-harness2-core-method.md` (non-goals: no benchmark adapters, no Python

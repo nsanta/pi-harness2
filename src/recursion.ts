@@ -14,6 +14,7 @@
 
 import {
   appendFileSync,
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -125,6 +126,8 @@ export interface RunInput {
   allowUnsandboxed?: boolean;
   /** Optional per-run channel cost ceiling in USD (H2_MAX_COST_USD). */
   maxCostUsd?: number | null;
+  /** Reserved headroom in USD checked before each probe (H2_PROBE_COST_ESTIMATE_USD). */
+  probeCostEstimateUsd?: number;
   /** Optional cancellation signal propagated to probe children. */
   signal?: AbortSignal;
   /** Dependency overrides; each defaults to the real implementation. */
@@ -230,7 +233,11 @@ export async function probe(
     if (input.stateDir) {
       const archive = join(input.stateDir, "runs", input.taskSlug ?? slugify(input.task), runId);
       mkdirSync(archive, { recursive: true, mode: 0o700 });
-      if (existsSync(res.streamPath)) copyFileSync(res.streamPath, join(archive, "stream.jsonl"));
+      if (existsSync(res.streamPath)) {
+        const dest = join(archive, "stream.jsonl");
+        copyFileSync(res.streamPath, dest);
+        chmodSync(dest, 0o600);
+      }
       writeFileSync(join(archive, "trajectory.md"), trajectory, "utf8");
     }
     const raw = readFileCapped(res.streamPath, 64 * 1024 * 1024);
@@ -350,8 +357,12 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
   const fellBack: string[] = [];
   const candidates: Candidate[] = [];
   const maxCost = input.maxCostUsd ?? null;
+  const probeEstimate = input.probeCostEstimateUsd ?? 1;
   let spentUsd = 0;
+  let reservedUsd = 0;
   const overBudget = (): boolean => maxCost !== null && spentUsd >= maxCost;
+  const probeWouldExceed = (): boolean =>
+    maxCost !== null && spentUsd + reservedUsd + probeEstimate > maxCost;
   const budgetStage = (label: string): Stage =>
     stage(`${label}-budget`, false, 0, 0, `cost budget exhausted (max $${maxCost!.toFixed(6)})`);
   const slots = poolSlots(k);
@@ -391,10 +402,11 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
       slotStages.push(stage(`propose-${name}`, false, attempts, costUsd, errText(e)));
       return { stages: slotStages, fellBack: [name], candidate: null };
     }
-    if (overBudget()) {
+    if (overBudget() || probeWouldExceed()) {
       slotStages.push(budgetStage(`probe-${name}`));
       return { stages: slotStages, fellBack: [name], candidate: null };
     }
+    reservedUsd += probeEstimate;
     let outcome: ProbeOutcome;
     try {
       outcome = await probe(
@@ -415,8 +427,10 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
       slotStages.push(
         stage(`probe-${name}`, outcome.exitCode === 0, 1, outcome.costUsd, `exit ${outcome.exitCode}`),
       );
+      reservedUsd -= probeEstimate;
       spentUsd += outcome.costUsd;
     } catch (e) {
+      reservedUsd -= probeEstimate;
       slotStages.push(stage(`probe-${name}`, false, 0, 0, errText(e)));
       return { stages: slotStages, fellBack: [name], candidate: null };
     }
@@ -554,8 +568,12 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
   const stages: Stage[] = [];
   const fellBack: string[] = [];
   const maxCost = input.maxCostUsd ?? null;
+  const probeEstimate = input.probeCostEstimateUsd ?? 1;
   let spentUsd = 0;
+  let reservedUsd = 0;
   const overBudget = (): boolean => maxCost !== null && spentUsd >= maxCost;
+  const probeWouldExceed = (): boolean =>
+    maxCost !== null && spentUsd + reservedUsd + probeEstimate > maxCost;
   const budgetStage = (label: string): Stage =>
     stage(`${label}-budget`, false, 0, 0, `cost budget exhausted (max $${maxCost!.toFixed(6)})`);
   let current: Tree = { ...baseTree };
@@ -597,11 +615,12 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
       fellBack.push(`${name}:${lens}`);
       continue;
     }
-    if (overBudget()) {
+    if (overBudget() || probeWouldExceed()) {
       stages.push(budgetStage(`${name}-probe`));
       fellBack.push(`${name}:${lens}`);
       break;
     }
+    reservedUsd += probeEstimate;
     let outcome: ProbeOutcome;
     try {
       outcome = await probe(
@@ -622,8 +641,10 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
       stages.push(
         stage(`${name}-probe`, outcome.exitCode === 0, 1, outcome.costUsd, `exit ${outcome.exitCode}`),
       );
+      reservedUsd -= probeEstimate;
       spentUsd += outcome.costUsd;
     } catch (e) {
+      reservedUsd -= probeEstimate;
       stages.push(stage(`${name}-probe`, false, 0, 0, errText(e)));
       fellBack.push(`${name}:${lens}`);
       continue;

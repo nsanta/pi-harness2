@@ -90,6 +90,7 @@ and `H2_MAX_COST_USD` caps channel spend per run. Failures surface as `isError` 
 | *(env only)* | `H2_ALLOW_UNSANDBOXED_PROBES` | `false` | `1`/`true` waives the probe sandbox requirement |
 | *(env only)* | `H2_ALLOW_MODEL_RUNS` | `false` | `1`/`true` lets the model call the `h2_run` tool |
 | *(env only)* | `H2_MAX_COST_USD` | none | Per-run channel-cost ceiling; skips further paid stages once reached |
+| *(env only)* | `H2_PROBE_COST_ESTIMATE_USD` | `1` | Headroom reserved before each probe so parallel probes cannot overshoot the ceiling |
 
 Security knobs are env-only: a repo-local `config.json` cannot disable the sandbox, enable
 model-initiated runs, lift the cost cap, or publish outside the working directory with an

@@ -228,7 +228,7 @@ export function writeTree(
   dest: string,
   opts: { stubs?: boolean } = {},
 ): string {
-  mkdirSync(dest, { recursive: true });
+  mkdirSync(dest, { recursive: true, mode: 0o700 });
   const stubs = stubPaths(surface);
   const withStubs = opts.stubs ?? true;
   // Unlink every editable or stub file already present, at any depth, so the result is an
@@ -249,18 +249,18 @@ export function writeTree(
   unlinkWalk(dest);
   for (const a of surface.alwaysOn) {
     const p = join(dest, a);
-    mkdirSync(dirname(p), { recursive: true });
+    mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
     if (!(a in tree) && !existsSync(p)) writeFileSync(p, "", { encoding: "utf8", mode: 0o600 });
   }
   for (const [rel, content] of Object.entries(tree)) {
     const p = join(dest, ...normalizeRel(rel).split("/"));
-    mkdirSync(dirname(p), { recursive: true });
+    mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
     writeFileSync(p, content ?? "", { encoding: "utf8", mode: 0o600 });
   }
   if (withStubs) {
     for (const [rel, body] of surface.stubs) {
       const p = join(dest, ...rel.split("/"));
-      mkdirSync(dirname(p), { recursive: true });
+      mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
       if (!existsSync(p)) writeFileSync(p, body, { encoding: "utf8", mode: 0o600 });
     }
   }

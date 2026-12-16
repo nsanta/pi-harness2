@@ -73,6 +73,7 @@ Invalid values fail loudly with the offending key or variable named.
 | *(env only)* | `H2_ALLOW_UNSANDBOXED_PROBES` | `false` | `1`/`true` waives the probe sandbox requirement |
 | *(env only)* | `H2_ALLOW_MODEL_RUNS` | `false` | `1`/`true` lets the model call `h2_run` |
 | *(env only)* | `H2_MAX_COST_USD` | none | Per-run channel-cost ceiling in USD; stops further paid stages |
+| *(env only)* | `H2_PROBE_COST_ESTIMATE_USD` | `1` | Reserved headroom checked before starting a probe (prevents concurrent probes overshooting the cap) |
 
 ## Design invariants
 

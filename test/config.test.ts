@@ -20,6 +20,7 @@ const ENV_KEYS = [
   "H2_ALLOW_UNSANDBOXED_PROBES",
   "H2_ALLOW_MODEL_RUNS",
   "H2_MAX_COST_USD",
+  "H2_PROBE_COST_ESTIMATE_USD",
 ];
 
 test("publish.docsDir defaults to docs; H2_DOCS_DIR overrides it", () => {
@@ -119,6 +120,7 @@ test("loadConfig returns the documented defaults with no file and no env", () =>
       allowUnsandboxedProbes: false,
       allowModelRuns: false,
       maxCostUsd: null,
+      probeCostEstimateUsd: 1,
     });
   });
 });
@@ -142,6 +144,7 @@ test("a partial config.json merges over the defaults", () => {
       allowUnsandboxedProbes: false,
       allowModelRuns: false,
       maxCostUsd: null,
+      probeCostEstimateUsd: 1,
     });
   });
 });
@@ -299,12 +302,14 @@ test("hardening: env-only security knobs parse and reject bad values", async () 
       H2_ALLOW_UNSANDBOXED_PROBES: "1",
       H2_ALLOW_MODEL_RUNS: "true",
       H2_MAX_COST_USD: "2.5",
+      H2_PROBE_COST_ESTIMATE_USD: "0.25",
     },
     () => {
       const cfg = loadConfig(tempState());
       assert.equal(cfg.allowUnsandboxedProbes, true);
       assert.equal(cfg.allowModelRuns, true);
       assert.equal(cfg.maxCostUsd, 2.5);
+      assert.equal(cfg.probeCostEstimateUsd, 0.25);
     },
   );
   withEnv({ H2_ALLOW_MODEL_RUNS: "yes" }, () => {
@@ -318,12 +323,18 @@ test("hardening: env-only security knobs parse and reject bad values", async () 
     // Repo-local config cannot enable model runs or lift the cost cap.
     writeFileSync(
       join(dir, "config.json"),
-      JSON.stringify({ allowModelRuns: true, maxCostUsd: 100, allowUnsandboxedProbes: true }),
+      JSON.stringify({
+        allowModelRuns: true,
+        maxCostUsd: 100,
+        allowUnsandboxedProbes: true,
+        probeCostEstimateUsd: 0,
+      }),
     );
     const cfg = loadConfig(dir);
     assert.equal(cfg.allowModelRuns, false);
     assert.equal(cfg.maxCostUsd, null);
     assert.equal(cfg.allowUnsandboxedProbes, false);
+    assert.equal(cfg.probeCostEstimateUsd, 1);
   });
 });
 

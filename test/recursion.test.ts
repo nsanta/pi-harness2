@@ -611,3 +611,47 @@ test("sequential mode stops when maxCostUsd is exhausted", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("probe cost estimate reserves headroom before a probe runs", async () => {
+  const root = tmpRoot();
+  try {
+    let probes = 0;
+    const deps: Partial<RecursionDeps> = {
+      propose: async () => ({ edits: {}, notes: "n", attempts: 1, costUsd: 0.1 }),
+      compose: async (input: ComposeInput) => ({
+        tree: input.baseTree,
+        notes: "k",
+        attempts: 1,
+        costUsd: 0,
+      }),
+      runProbe: async (opts) => {
+        probes++;
+        return probeWriter()(opts);
+      },
+      judge: async () => ({
+        verdict: "pass",
+        score: 0.9,
+        evidence: ["e"],
+        notes: "",
+        costUsd: 0,
+      }),
+      reflect: async () => "",
+    };
+    // Remaining budget ($0.4) is below the default $1 probe reserve: no probe starts.
+    const blocked = await runParallel({ ...INPUT(root, deps), maxCostUsd: 0.5 });
+    assert.equal(probes, 0);
+    assert.equal(blocked.ok, false);
+    assert.ok(blocked.stages.some((s) => s.name.includes("probe-") && s.name.endsWith("-budget")));
+
+    // Lowering the estimate lets the same run probe.
+    const allowed = await runParallel({
+      ...INPUT(root, deps),
+      maxCostUsd: 0.5,
+      probeCostEstimateUsd: 0.2,
+    });
+    assert.ok(probes > 0);
+    assert.equal(allowed.ok, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

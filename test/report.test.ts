@@ -18,6 +18,7 @@ const STAGES: Stage[] = [
 const RESULT: ModeResult = {
   ok: true,
   mode: "parallel",
+  taskSlug: "fix-the-flaky-login-test",
   k: 1,
   stages: STAGES,
   finalTree: { "guardrails.md": "xy", "skills/README.md": "z", "systemprompt.md": "abc" },

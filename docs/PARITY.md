@@ -1,6 +1,6 @@
 # Feature parity: pi-harness2 vs harness2
 
-Comparison of this package (TypeScript pi port, ~5K src lines, 120 offline tests) against
+Comparison of this package (TypeScript pi port, ~5K src lines, 123 offline tests) against
 the upstream research framework `../harness2` (Python, ~13K lines, Apache-2.0), as of
 2026-07. Scope notes: the port's declared narrowing lives in
 `odd/tasks/pi-harness2-core-method.md` (non-goals: no benchmark adapters, no Python
@@ -59,7 +59,7 @@ is not wired into proposal acceptance.
 | Harvest edited files back from session workspace | `Proposer.call(harvest=...)` | JSON edits reply instead | ✅ equivalent contract |
 | Reply cache (content-addressed, reuse across reruns) | `Proposer._cached` | `callSession` content-addressed reply cache (fingerprint includes model) | ✅ |
 | Per-call audit files (mission/system/response/meta.json) | audit_dir | `callSession` writes mission/system/response/meta + harvested workspace | ✅ |
-| Env secret scrubbing for child sessions | `config.scrub_env` (20+ secret names) | allowlist `CHILD_ENV_ALLOW` + model provider keys for channels, probes and callSession | ✅ |
+| Env secret scrubbing for child sessions | `config.scrub_env` (20+ secret names) | allowlist `CHILD_ENV_ALLOW` + model provider keys for channels, probes and callSession; optional `H2_PROBE_SANDBOX` argv wrapper for probes | ✅ |
 | Retry backoff between attempts | `sleep(10*(attempt-1))` | `callSession` backs off 10s; one-shot `callChannel` retries immediately | ⚠️ minor |
 | Leak guard on prompt vocabulary (benchmark/evaluation/grader/rubric/score) | `BenchPrompts` validation | `FORBIDDEN_WORDS` + `leakGuard` | ✅ |
 
@@ -124,8 +124,9 @@ is not wired into proposal acceptance.
 3. **Wire the budget identity check** (`ledger.assertIdentity` exists but runs don't
    record through `Ledger`) and `autotrigger`/`diversity` into the run flow.
 4. Optional: runmark-style completion markers if runs ever get long enough to need resume.
-5. **Sandbox probes** (OS/container confinement): env allowlisting is done, but probes still
-   run model-authored content with `--approve` under the user account.
+5. **Enforce a probe sandbox by default** (OS/container confinement): `H2_PROBE_SANDBOX`
+   wraps probe spawns when configured, but without it probes still run model-authored
+   content with `--approve` under the user account.
 
 Keep as documented divergences (do not "fix"): single composition, no selection phase,
 LLM judge, persistent library, no benchmarks.

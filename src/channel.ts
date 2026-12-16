@@ -195,6 +195,29 @@ function runOnce(
   });
 }
 
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+export interface CallSessionOptions {
+  mission: string;
+  system?: string;
+  /** Evidence tree copied to <tmp>/context for the session. */
+  contextDir?: string | null;
+  label: string;
+  spec: ChannelSpec;
+  /** Wall budget per attempt override (seconds); default spec.timeout. */
+  timeout?: number;
+  /** Transport attempts override; default TRANSPORT_ATTEMPTS. */
+  maxAttempts?: number;
+  /** Subpath of the session workspace to copy out before it is destroyed. */
+  harvest?: string | null;
+  /** Audit + cache root; no cache and no audit when null. */
+  auditDir?: string | null;
+  /** pi binary override; tests point this at the offline stub. */
+  piBin?: string;
+  /** Optional cancellation signal: aborts the child session. */
+  signal?: AbortSignal;
+}
+
 /** One session (Proposer.call): cached when the audit dir holds the same fingerprint,
  * retried with backoff on empty/error/timeout replies, harvested on success. Raises
  * ProposerError if no usable reply after `maxAttempts`. */
@@ -302,6 +325,7 @@ export async function callSession(opts: CallSessionOptions): Promise<Reply> {
     ok: false,
     wallS: Math.round((Date.now() - t0) / 100) / 10,
     attempts: tries,
+    cached: false,
     channel: spec.kind,
     error: last,
     costUsd: round6(spentUsd),
@@ -354,7 +378,7 @@ function writeAudit(r: Reply, paths: AuditPaths | null, mission: string, system:
 /** One-shot inline channel call (the judge's surface): no workspace, no cache. Retries
  * exactly once on nonzero exit, wall timeout, or an unparseable reply — 2 attempts total,
  * and `attempts` reports the truth. */
-export async function callChannel(opts: {
+export interface CallChannelOptions {
   mission: string;
   system: string;
   model: string;
@@ -362,7 +386,9 @@ export async function callChannel(opts: {
   cwd?: string;
   piBin?: string;
   signal?: AbortSignal;
-}): Promise<ChannelReply> {
+}
+
+export async function callChannel(opts: CallChannelOptions): Promise<ChannelReply> {
   const argv = [
     opts.piBin ?? "pi",
     "--print",

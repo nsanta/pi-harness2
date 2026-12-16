@@ -95,9 +95,13 @@ Invalid values fail loudly with the offending key or variable named.
 - **Repo config cannot select a path executable** — `<stateDir>/config.json` accepts only a
   bare `piBin` name on `PATH`; absolute paths are honored only via the user-controlled
   `H2_PI_BIN` environment variable.
-- **Probes are not sandboxed** — they run model-authored scripts with `--approve` under your
-  user account. Run the harness in a container/VM with limited filesystem and network access
-  when tasks or repositories are untrusted.
+- **Probe sandbox wrapper** — set `H2_PROBE_SANDBOX` to a JSON argv prefix (user env only,
+  never repo `config.json`); every probe child is spawned behind it and `{workspace}` tokens
+  are replaced with the staged workspace path. Example (bubblewrap):
+  `H2_PROBE_SANDBOX='["bwrap","--ro-bind","/","/","--bind","{workspace}","{workspace}","--chdir","{workspace}","--unshare-net","--die-with-parent","--"]'`.
+- **Probes are not sandboxed by default** — without `H2_PROBE_SANDBOX` they run
+  model-authored scripts with `--approve` under your user account. Use a sandbox or a
+  container/VM when tasks or repositories are untrusted.
 
 ## Honest limitations
 

@@ -73,6 +73,7 @@ export type RunProbeDep = (opts: {
   model: string;
   piBin?: string;
   signal?: AbortSignal;
+  sandbox?: string[];
 }) => Promise<ProbeResult>;
 
 /** Everything the engine needs from the outside. `reflect` is a fifth, optional-in-spirit
@@ -113,6 +114,8 @@ export interface RunInput {
   wallSeconds: number;
   /** pi binary override, passed through everywhere. */
   piBin?: string;
+  /** Optional probe sandbox argv prefix (H2_PROBE_SANDBOX). */
+  sandbox?: string[];
   /** Optional cancellation signal propagated to probe children. */
   signal?: AbortSignal;
   /** Dependency overrides; each defaults to the real implementation. */
@@ -185,6 +188,7 @@ export async function probe(
     piBin?: string;
     stateDir?: string;
     signal?: AbortSignal;
+    sandbox?: string[];
     runProbe: RunProbeDep;
   },
   tree: Tree,
@@ -204,6 +208,7 @@ export async function probe(
       model: input.model,
       piBin: input.piBin,
       signal: input.signal,
+      sandbox: input.sandbox,
     });
     const trajectory = renderTrajectory(res.streamPath, PROBE_RENDER);
     const deliverable = extractLastAssistantText(res.streamPath);
@@ -298,7 +303,7 @@ export async function mapWithConcurrency<T, R>(
   limit: number,
   worker: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
-  const results = new Array<R>(items.length);
+  const results: R[] = Array.from({ length: items.length }, () => undefined as R);
   let next = 0;
   const run = async (): Promise<void> => {
     while (true) {
@@ -365,6 +370,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
           piBin,
           stateDir,
           signal: input.signal,
+          sandbox: input.sandbox,
           runProbe: deps.runProbe,
         },
         candidateTree,
@@ -536,6 +542,7 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
           piBin,
           stateDir,
           signal: input.signal,
+          sandbox: input.sandbox,
           runProbe: deps.runProbe,
         },
         candidateTree,

@@ -79,6 +79,18 @@ export interface RunProbeOptions extends PiLaunchOptions {
   wallSeconds?: number;
   /** Optional cancellation signal: aborts the probe with the same kill escalation. */
   signal?: AbortSignal;
+  /** Optional argv prefix sandboxing the child (H2_PROBE_SANDBOX); `{workspace}` tokens
+   * are replaced with the staged workspace path. */
+  sandbox?: string[];
+}
+
+/** Prepend the sandbox argv prefix to a probe command, substituting `{workspace}`. */
+export function sandboxArgv(sandbox: readonly string[] | undefined, workspace: string, argv: string[]): string[] {
+  if (!sandbox || sandbox.length === 0) return argv;
+  return [
+    ...sandbox.map((token) => token.replaceAll("{workspace}", workspace)),
+    ...argv,
+  ];
 }
 
 /** Run one headless probe with cwd=workspace, streaming the child's stdout into
@@ -89,7 +101,7 @@ export function runProbe(opts: RunProbeOptions): Promise<ProbeResult> {
   const runDir = join(opts.workspace, "runs", opts.runId);
   const streamPath = join(runDir, "stream.jsonl");
   mkdirSync(runDir, { recursive: true });
-  const argv = piLaunchArgv(opts);
+  const argv = sandboxArgv(opts.sandbox, opts.workspace, piLaunchArgv(opts));
   const [bin = "pi", ...args] = argv;
   return new Promise((resolve) => {
     const out = openSync(streamPath, "w");

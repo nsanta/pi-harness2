@@ -164,7 +164,7 @@ export interface RunView {
 /** The subset of a substrate the method needs (core/spec.py SubstrateLike). */
 export interface SubstrateLike {
   name: string;
-  surface(): import("./tree.ts").SurfaceSpec;
+  surface(): import("./types.ts").SurfaceSpec;
 }
 
 /** The full adapter seam (core/spec.py BenchmarkAdapter). Implement it and the whole

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -203,5 +204,49 @@ test("runProbe captures the stub stream offline and returns the probe artifacts"
     assert.ok(existsSync(join(res.runDir, "stderr.log")));
   } finally {
     rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("sandboxArgv substitutes {workspace} and prepends the sandbox prefix", async () => {
+  const dir = tempDir("h2-sandbox-");
+  try {
+    const wrapper = join(dir, "sandbox.mjs");
+    writeFileSync(
+      wrapper,
+      `#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+const ws = process.argv[2];
+const sep = process.argv.indexOf("--");
+if (ws) writeFileSync(join(ws, ".sandbox-ran"), "yes");
+const rest = process.argv.slice(sep + 1);
+const r = spawnSync(rest[0], rest.slice(1), { stdio: "inherit" });
+process.exit(r.status ?? 1);
+`,
+    );
+    chmodSync(wrapper, 0o755);
+    const ws = tempDir("h2-sandbox-ws-");
+    try {
+      writeFileSync(join(ws, "systemprompt.md"), "sp");
+      const promptPath = join(ws, "task.md");
+      writeFileSync(promptPath, "do things");
+      const res = await runProbe({
+        workspace: ws,
+        promptPath,
+        runId: "r1",
+        model: "m",
+        piBin: STUB,
+        wallSeconds: 10,
+        sandbox: [process.execPath, wrapper, "{workspace}", "--"],
+      });
+      assert.equal(res.exitCode, 0);
+      assert.ok(existsSync(join(ws, ".sandbox-ran")), "the sandbox wrapper ran");
+      assert.ok(readFileSync(res.streamPath, "utf8").includes('"type":"tool_execution_start"'));
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -172,6 +172,7 @@ export async function runHarness(
     models: { channel: config.channelModel },
     wallSeconds: config.wallSeconds,
     piBin: config.piBin,
+    sandbox: config.probeSandbox,
     signal: input.signal,
   });
   const runDir = join(stateDir, "runs", taskSlug, runId);

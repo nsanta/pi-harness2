@@ -116,6 +116,7 @@ export const CONFIG_DEFAULTS: Omit<HarnessConfig, "stateDir"> = {
   domain: "general",
   seed: null,
   tag: "",
+  probeSandbox: [],
 };
 
 /** Default state root: <cwd>/.harness2. */
@@ -151,6 +152,10 @@ export interface HarnessConfig {
   seed: number | null;
   /** Run tag; becomes a namespace path segment. */
   tag: string;
+  /** Prefix argv wrapping every probe child (e.g. bwrap / firejail). User env only:
+   * never read from a repo-local config.json. `{workspace}` tokens are replaced with the
+   * staged probe workspace path. */
+  probeSandbox: string[];
   /** Optional publish settings. h2:publish is the ONLY feature allowed to write outside
    * the state directory, and only when that command runs; docsDir defaults to
    * DEFAULT_DOCS_DIR when absent. Kept out of CONFIG_DEFAULTS, so the seeded config.json
@@ -247,6 +252,7 @@ type KnownValue =
   | "parallel"
   | "sequential"
   | { docsDir?: string }
+  | string[]
   | null;
 
 const FILE_KEYS: Record<string, Validator<KnownValue>> = {
@@ -262,7 +268,7 @@ const FILE_KEYS: Record<string, Validator<KnownValue>> = {
   publish: asPublish,
 };
 
-const ENV_KEYS: Record<string, Validator<KnownValue>> = {
+const ENV_KEYS: Record<string, (source: string, key: string, raw: string) => KnownValue> = {
   H2_CHANNEL_MODEL: asString,
   H2_SOLVER_MODEL: asString,
   H2_PI_BIN: asPiBinEnv,
@@ -287,6 +293,18 @@ const ENV_KEYS: Record<string, Validator<KnownValue>> = {
     return n;
   },
   H2_DOCS_DIR: (source, key, raw) => ({ docsDir: asDocsDir(source, key, raw) }),
+  H2_PROBE_SANDBOX: (source, key, raw) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw fail(source, key, raw, 'a JSON array of argv tokens, e.g. ["bwrap","--","{workspace}"]');
+    }
+    if (!Array.isArray(parsed) || parsed.some((t) => typeof t !== "string" || t === "" || t.includes("\0"))) {
+      throw fail(source, key, raw, "a JSON array of non-empty strings without NUL");
+    }
+    return parsed as string[];
+  },
 };
 
 function asSeed(source: string, key: string, value: unknown): number | null {
@@ -302,7 +320,7 @@ function asSeed(source: string, key: string, value: unknown): number | null {
 function asTag(source: string, key: string, value: unknown): string {
   if (typeof value !== "string") throw fail(source, key, value, "a string");
   if (value === "") return value;
-  if (!/^[A-Za-z0-9_.][A-Za-z0-9_.\-]*$/.test(value)) {
+  if (!/^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(value)) {
     throw fail(source, key, value, "[A-Za-z0-9_.-] with no leading '-' and no '/'");
   }
   if (/^s\d+(-|$)/.test(value)) {
@@ -366,4 +384,5 @@ const ENV_TO_CONFIG: Record<string, keyof Omit<HarnessConfig, "stateDir">> = {
   H2_TAG: "tag",
   H2_WALL_SECONDS: "wallSeconds",
   H2_DOCS_DIR: "publish",
+  H2_PROBE_SANDBOX: "probeSandbox",
 };

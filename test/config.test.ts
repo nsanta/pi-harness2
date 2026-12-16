@@ -16,6 +16,7 @@ const ENV_KEYS = [
   "H2_TAG",
   "H2_WALL_SECONDS",
   "H2_DOCS_DIR",
+  "H2_PROBE_SANDBOX",
 ];
 
 test("publish.docsDir defaults to docs; H2_DOCS_DIR overrides it", () => {
@@ -111,6 +112,7 @@ test("loadConfig returns the documented defaults with no file and no env", () =>
       domain: "general",
       seed: null,
       tag: "",
+      probeSandbox: [],
     });
   });
 });
@@ -130,6 +132,7 @@ test("a partial config.json merges over the defaults", () => {
       domain: "general",
       seed: null,
       tag: "",
+      probeSandbox: [],
     });
   });
 });
@@ -257,5 +260,26 @@ test("hardening: repo config cannot set piBin to a path; env may", async () => {
   });
   withEnv({ H2_PI_BIN: "/usr/local/bin/pi" }, () => {
     assert.equal(loadConfig(tempState()).piBin, "/usr/local/bin/pi");
+  });
+});
+
+test("hardening: probeSandbox comes only from H2_PROBE_SANDBOX env, as a JSON token array", async () => {
+  withEnv({ H2_PROBE_SANDBOX: '["bwrap","--bind","{workspace}","{workspace}","--"]' }, () => {
+    assert.deepEqual(loadConfig(tempState()).probeSandbox, [
+      "bwrap",
+      "--bind",
+      "{workspace}",
+      "{workspace}",
+      "--",
+    ]);
+  });
+  withEnv({ H2_PROBE_SANDBOX: "bwrap --" }, () => {
+    assert.throws(() => loadConfig(tempState()), /H2_PROBE_SANDBOX/);
+  });
+  withEnv({}, () => {
+    const dir = tempState();
+    // A repo-local config cannot inject a probe sandbox prefix.
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ probeSandbox: ["/bin/sh"] }));
+    assert.deepEqual(loadConfig(dir).probeSandbox, []);
   });
 });

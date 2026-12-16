@@ -15,10 +15,6 @@ function ignored(name: string): boolean {
   return name === "__pycache__" || name.endsWith(".pyc") || name === ".DS_Store";
 }
 
-function ignoredPart(parts: string[]): boolean {
-  return parts.some(ignored);
-}
-
 /** A stable digest of the harness tree that produced a rollout; null means a base rollout
  * on the inherited harness and digests to the shared value "base". */
 export function harnessFingerprint(harnessDir: string | null): string {
@@ -122,12 +118,13 @@ export function markComplete(
   opts: { runId: string; harnessDir?: string | null; inputs?: string | null; extra?: Record<string, unknown> },
 ): string {
   mkdirSync(where, { recursive: true });
+  const extra = opts.extra ?? {};
   const payload: AdaptMark = {
     version: VERSION,
     runId: opts.runId,
     at: Date.now() / 1000,
     harness: harnessFingerprint(opts.harnessDir ?? null),
-    ...(opts.extra ?? {}),
+    ...extra,
   };
   if (opts.inputs != null) payload.inputs = opts.inputs;
   const final = join(where, MARK);

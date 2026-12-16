@@ -6,7 +6,7 @@
  * ProposerError carrying the audit (attempts, costUsd, lastViolations). */
 
 import { callChannel } from "./channel.ts";
-import { isRecord } from "./runner.ts";
+import { isRecord } from "./stream.ts";
 import { PI_SURFACE, treeProblems } from "./tree.ts";
 import { applyEdits, round6 } from "./util.ts";
 import type { ChannelReply, Tree } from "./types.ts";

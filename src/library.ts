@@ -22,7 +22,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { callChannel } from "./channel.ts";
-import { isRecord } from "./runner.ts";
+import { isRecord } from "./stream.ts";
 import { buildReflectMission, REFLECT_SYSTEM } from "./prompts.ts";
 import { fingerprint, PI_SURFACE, readTree, writeTree } from "./tree.ts";
 import { tidy } from "./util.ts";

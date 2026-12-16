@@ -11,7 +11,8 @@ import { callChannel } from "./channel.ts";
 import { errText, tidy } from "./util.ts";
 import { readFileCapped } from "./process.ts";
 import { EVIDENCE_BOUNDARY } from "./prompts.ts";
-import { blockText, clip, isRecord } from "./runner.ts";
+import { clip } from "./runner.ts";
+import { isRecord, lastAssistantText } from "./stream.ts";
 import type { ChannelReply } from "./types.ts";
 
 /** Verdicts a usable judgement may carry; "unavailable" marks a failed or malformed judge
@@ -165,21 +166,5 @@ export async function judge(input: JudgeInput): Promise<Judgement> {
 export function extractLastAssistantText(streamPath: string): string {
   const raw = readFileCapped(streamPath, 64 * 1024 * 1024);
   if (raw === null) return "";
-  const lines = raw.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const s = lines[i]!.trim();
-    if (!s.startsWith("{")) continue;
-    let ev: unknown;
-    try {
-      ev = JSON.parse(s);
-    } catch {
-      continue;
-    }
-    if (!isRecord(ev) || ev["type"] !== "message_end") continue;
-    const msg = isRecord(ev["message"]) ? ev["message"] : {};
-    if (msg["role"] !== "assistant") continue;
-    const text = blockText(msg["content"]);
-    if (text.trim()) return text;
-  }
-  return "";
+  return lastAssistantText(raw);
 }

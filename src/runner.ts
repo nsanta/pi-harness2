@@ -14,6 +14,7 @@ import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { providerKeys, scrubEnv } from "./config.ts";
+import { blockText, isRecord, jsonEvents } from "./stream.ts";
 import { killTree, readFileCapped } from "./process.ts";
 import { normalizeRel, PI_SURFACE } from "./tree.ts";
 import type { ProbeResult, SurfaceSpec, TrajectoryOptions, Tree } from "./types.ts";
@@ -134,24 +135,6 @@ export function clip(text: string, n: number): string {
   return s.slice(0, n) + TRUNC_FMT.replace("{n}", String(s.length - n));
 }
 
-export function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null;
-}
-
-/** The text blocks of a pi message/tool content value; non-text blocks are dropped. */
-export function blockText(content: unknown): string {
-  if (typeof content === "string") return content;
-  const parts: string[] = [];
-  if (Array.isArray(content)) {
-    for (const block of content) {
-      if (isRecord(block) && block["type"] === "text" && block["text"]) {
-        parts.push(String(block["text"]));
-      }
-    }
-  }
-  return parts.join("\n");
-}
-
 /** The observation text of a tool_execution_end result, defensive across pi versions:
  * a string result passes through, a dict renders its text blocks or, failing that, its
  * JSON, and anything else is stringified. */
@@ -173,16 +156,7 @@ export function renderTrajectory(streamPath: string, opts: TrajectoryOptions): s
   const raw = readFileCapped(streamPath, STREAM_READ_CAP_BYTES);
   if (raw === null) return `(failed to read trajectory: unable to read ${streamPath})`;
   const lines: string[] = [];
-  for (const ln of raw.split("\n")) {
-    const line = ln.trim();
-    if (!line.startsWith("{")) continue;
-    let ev: unknown;
-    try {
-      ev = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (!isRecord(ev)) continue;
+  for (const ev of jsonEvents(raw)) {
     const etype = ev["type"];
     if (etype === "tool_execution_start") {
       const name = typeof ev["toolName"] === "string" ? ev["toolName"] : "tool";

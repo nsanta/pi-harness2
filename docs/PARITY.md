@@ -1,6 +1,6 @@
 # Feature parity: pi-harness2 vs harness2
 
-Comparison of this package (TypeScript pi port, ~3.3K src lines, 93 offline tests) against
+Comparison of this package (TypeScript pi port, ~5K src lines, 120 offline tests) against
 the upstream research framework `../harness2` (Python, ~13K lines, Apache-2.0), as of
 2026-07. Scope notes: the port's declared narrowing lives in
 `odd/tasks/pi-harness2-core-method.md` (non-goals: no benchmark adapters, no Python
@@ -19,15 +19,15 @@ not applicable (declared non-goal).
 | Trajectory grammar `[ACTION]/[OBSERVATION]/[ERROR]/[ASSISTANT]` + clip suffix | adapters | `runner.ts renderTrajectory` | ✅ |
 | Honesty invariant: judge failure is never a zero | judge.py `None` | `unavailableJudgement`, excluded from compose/adoption | ✅ |
 | Reflection failure never fails the run | reflect returns `{}` | `reflect` returns `""`, stage `ok:false` | ✅ |
-| Anonymized candidates before compose | A, B, C… (`assign_ids`, seeded shuffle) | `candidate-01..n` (`anonIds`) | ✅ (no shuffle: TS labels are already lens-free) |
+| Anonymized candidates before compose | A, B, C… (`assign_ids`, seeded shuffle) | `candidate-01..n` (`anonIds`), assigned in slot-name order independent of score | ✅ (no seeded shuffle) |
 | **Base (reference) executions for behavioral contrast** | k shared base rollouts feed every context | **none** — only candidate trees are probed; proposals see at most an `experience` string | ❌ method-level gap |
 | **Parallel composition width** | k independent `agg` compositions, each executed | **one** composition per run | ⚠️ declared narrowing ("one composition per run", recursion.ts header) |
 | **Finals are executed and graded (closed loop)** | every final is rolled out, selected, judged | composed tree is never probed; adoption is a human `h2:adopt` call | ⚠️ loop left open by design |
 | **Selection phase** (blind LLM selector over anonymized deliverables, fallback, trivial k=1) | `core/selection.py` | absent — best-scored candidate feeds compose; selector folded into composer | ⚠️ deliberate |
 | Sequential shape | per round t: INV + DOM proposals + `compose_round` → c_t, full history pool | per step: one alternating-lens proposal, adopt only if graded AND beats prior best | ⚠️ same spirit, thinner |
 | Reflection payload | structured `{cue, lesson, evidence, confidence}` + edits.md | free-form lessons.md + OKF frontmatter (`emitLesson`) | ⚠️ different shape; frontmatter is a TS extra |
-| Diversity census (pairwise line-Jaccard over candidates) | `tree.diversity`, recorded on result | absent | ❌ |
-| Budget identity ledger (R=4k rollouts, P=3k stages, duplicate-label assert) | `core/ledger.py assert_identity` | flat `ledger.jsonl` rows, no identity check | ❌ |
+| Diversity census (pairwise line-Jaccard over candidates) | `tree.diversity`, recorded on result | `tree.diversity` helper exists, not recorded on result | ⚠️ |
+| Budget identity ledger (R=4k rollouts, P=3k stages, duplicate-label assert) | `core/ledger.py assert_identity` | `ledger.ts` implements R/P/`assertIdentity`; runs write flat `ledger.jsonl` rows and do not invoke it | ⚠️ |
 | Concurrency | ThreadPoolExecutor everywhere (propose/rollout/judge widths, domain parallel) | strictly sequential loops | ❌ wall-clock cost |
 
 ## 2. Tree validation (the silent-failure guardrails)
@@ -36,18 +36,19 @@ not applicable (declared non-goal).
 |---|---|---|
 | Always-on cap + reason | ✅ | ✅ |
 | Skill `name:` must match directory | ✅ | ✅ |
-| Skill needs `description:` | ✅ | ❌ |
-| Untriggered skill (never named in always-on) + `triggerHint` | ✅ validated | ❌ spec field exists but is never used |
-| `autotrigger` repair (auto-insert trigger lines under the cap) | ✅ in `_accept_tree` | ❌ |
-| Sub-agent frontmatter (`mode: subagent`, `description:`) | ✅ | ❌ (GUIDE admits c5 is not materialized into probes) |
-| Scripts compile (`_py_compiles`) | ✅ | ❌ (pi harness scripts are python3 too — portable) |
-| Invoked script refs must ship | ✅ | ❌ |
+| Skill needs `description:` | ✅ | ✅ |
+| Untriggered skill (never named in always-on) + `triggerHint` | ✅ validated | ✅ |
+| `autotrigger` repair (auto-insert trigger lines under the cap) | ✅ in `_accept_tree` | ✅ helper implemented (not wired into run acceptance) |
+| Sub-agent frontmatter (`mode: subagent`, `description:`) | ✅ | ✅ validation (c5 still not materialized into probes) |
+| Scripts compile (`_py_compiles`) | ✅ | ✅ (best-effort: skipped when python3 is absent) |
+| Invoked script refs must ship | ✅ | ✅ |
 | Hooks schema validation | ✅ | ➖ N/A (`hooksFile: null` for pi) |
 | Plugin extension rule (`.ts` only) | ✅ | ✅ |
 | Grader-verdict tripwires on trees/context | ✅ `context.assert_*` | ➖ N/A without graders (lessons are the only artifact served forward) |
 
-Net: a pi-harness2 proposal can ship a dead skill (no description, no trigger line) or a
-broken script and pass validation; harness2 rejects all three before probing.
+Net: the silent-failure guardrails now match harness2's checks (skill frontmatter, trigger
+lines, script refs/compilation, subagent frontmatter). `autotrigger` exists as a helper but
+is not wired into proposal acceptance.
 
 ## 3. Evidence plumbing
 
@@ -56,10 +57,10 @@ broken script and pass validation; harness2 rejects all three before probing.
 | Agentic proposer/selector with file access | sessions browse a built `context/` tree on disk — "nothing is truncated to fit a prompt" | one-shot `pi --print` chat calls; evidence inline and clipped (30K judge / 100K compose) | ⚠️ fundamental capability delta |
 | Evidence tree (task.md, rollouts/, deliverables/, harness/, library/INDEX.md, pool/, decisions/, source/) | `core/context.py` | absent — evidence is prose sections in the mission | ❌ |
 | Harvest edited files back from session workspace | `Proposer.call(harvest=...)` | JSON edits reply instead | ✅ equivalent contract |
-| Reply cache (content-addressed, reuse across reruns) | `Proposer._cached` | none | ❌ |
-| Per-call audit files (mission/system/response/meta.json) | audit_dir | `ChannelReply.raw` in memory only | ❌ |
-| Env secret scrubbing for child sessions | `config.scrub_env` (20+ secret names) | child inherits full `process.env` | ❌ |
-| Retry backoff between attempts | `sleep(10*(attempt-1))` | immediate | ⚠️ minor |
+| Reply cache (content-addressed, reuse across reruns) | `Proposer._cached` | `callSession` content-addressed reply cache (fingerprint includes model) | ✅ |
+| Per-call audit files (mission/system/response/meta.json) | audit_dir | `callSession` writes mission/system/response/meta + harvested workspace | ✅ |
+| Env secret scrubbing for child sessions | `config.scrub_env` (20+ secret names) | allowlist `CHILD_ENV_ALLOW` + model provider keys for channels, probes and callSession | ✅ |
+| Retry backoff between attempts | `sleep(10*(attempt-1))` | `callSession` backs off 10s; one-shot `callChannel` retries immediately | ⚠️ minor |
 | Leak guard on prompt vocabulary (benchmark/evaluation/grader/rubric/score) | `BenchPrompts` validation | `FORBIDDEN_WORDS` + `leakGuard` | ✅ |
 
 ## 4. Judging
@@ -86,7 +87,7 @@ broken script and pass validation; harness2 rejects all three before probing.
 |---|---|---|
 | Driver layer: `run_task` / `run_domain` / `run_sweep` over seeded task streams | `core/schedule.py` (918 lines) | single `runHarness` invocation | ❌ (➖ mostly out of scope for one-task-at-a-time pi use) |
 | Run namespaces `<bench>-<substrate>-<mode><k>[-s<seed>][-<tag>]` | ✅ | `runs/<taskSlug>/<runId>` grouping | ⚠️ simpler |
-| Trial identity markers (`.adapt_complete`, harness + inputs fingerprints, reuse checks, `why_not`) | `core/runmark.py` | `tree.fingerprint` only; no completion markers | ❌ |
+| Trial identity markers (`.adapt_complete`, harness + inputs fingerprints, reuse checks, `why_not`) | `core/runmark.py` | `runmark.ts` helper port exists; runs do not write markers or check reuse | ⚠️ |
 | Summary resume with task-input-change invalidation | `schedule._resume` | `h2:report` degrades to ledger tail | ❌ |
 | Pre-flight readiness checks | `preflight.py` + `harness2-check` | none (fails at first channel call) | ❌ |
 | Demo / sweep / judge / setup / bridge CLIs | 7 console scripts | none (pi commands instead) | ➖ by design |
@@ -120,15 +121,13 @@ broken script and pass validation; harness2 rejects all three before probing.
    tree a user adopts has never been executed.
 2. **Add a base-rollout contrast**: run the unmodified harness once and feed that
    trajectory to every proposal (harness2's core behavioral-contrast ingredient).
-3. **Port the cheap validators**: skill `description:` required, untriggered-skill check
-   (uses the already-present `triggerHint`), script-compile check, autotrigger repair.
-4. **Concurrent probes** (`Promise.all` with a width cap) — 2k serial probes dominate
+3. **Concurrent probes** (`Promise.all` with a width cap) — 2k serial probes dominate
    wall-clock; harness2 fans out.
-5. **Budget identity check** adapted to the TS stage shape (detect duplicate run ids /
-   dropped stages the way `ledger.assert_identity` does).
-6. **Reply caching** keyed on mission+system+baseTree fingerprint for cheap reruns.
-7. Optional: env scrubbing for probe children; runmark-style completion markers if runs
-   ever get long enough to need resume.
+4. **Wire the budget identity check** (`ledger.assertIdentity` exists but runs don't
+   record through `Ledger`) and `autotrigger`/`diversity` into the run flow.
+5. Optional: runmark-style completion markers if runs ever get long enough to need resume.
+6. **Sandbox probes** (OS/container confinement): env allowlisting is done, but probes still
+   run model-authored content with `--approve` under the user account.
 
 Keep as documented divergences (do not "fix"): single composition, no selection phase,
 LLM judge, persistent library, no benchmarks.

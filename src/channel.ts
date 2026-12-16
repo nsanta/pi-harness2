@@ -26,9 +26,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scrubEnv, providerKeys, TRANSPORT_ATTEMPTS } from "./config.ts";
+import { costUsdOf, parsePiJson } from "./stream.ts";
 import { killTree } from "./process.ts";
 import { round6 } from "./util.ts";
-import { blockText, isRecord } from "./runner.ts";
+export { parsePiJson };
 import type { ChannelSpec } from "./spec.ts";
 import type { ChannelReply } from "./types.ts";
 
@@ -192,109 +193,6 @@ function runOnce(
     child.on("error", () => finish(null));
     child.on("close", (code) => finish(code));
   });
-}
-
-/** usage.cost.total from one usage record, or 0 when the shape is not what the docs
- * promise. (Shared parser semantics with callChannel's costUsdOf.) */
-export function usageCost(usage: unknown): number {
-  if (!isRecord(usage) || !isRecord(usage["cost"])) return 0;
-  const t = usage["cost"]["total"];
-  return typeof t === "number" ? t : 0;
-}
-
-export function costUsdOf(stdout: string): number {
-  let total = 0;
-  for (const line of stdout.split("\n")) {
-    const s = line.trim();
-    if (!s.startsWith("{")) continue;
-    let ev: unknown;
-    try {
-      ev = JSON.parse(s);
-    } catch {
-      continue;
-    }
-    if (!isRecord(ev)) continue;
-    const msgUsage = isRecord(ev["message"]) ? ev["message"]["usage"] : undefined;
-    total += usageCost(ev["usage"]) + usageCost(msgUsage);
-  }
-  return total;
-}
-
-/** The model's one JSON object from a `pi --mode json` capture (channel.ts's parser,
- * replicated here so the session layer is self-contained). */
-export function parsePiJson(stdout: string): string | null {
-  const texts: string[] = [];
-  for (const line of (stdout ?? "").split("\n")) {
-    const s = line.trim();
-    if (!s.startsWith("{")) continue;
-    let ev: unknown;
-    try {
-      ev = JSON.parse(s);
-    } catch {
-      continue;
-    }
-    if (!isRecord(ev) || ev["type"] !== "message_end") continue;
-    const msg = isRecord(ev["message"]) ? ev["message"] : {};
-    if (msg["role"] !== "assistant") continue;
-    const txt = blockText(msg["content"]);
-    if (txt.trim()) texts.push(txt);
-  }
-  const source = texts.length > 0 ? texts.join("\n") : (stdout ?? "");
-  for (let i = source.indexOf("{"); i !== -1; i = source.indexOf("{", i + 1)) {
-    const end = balancedEnd(source, i);
-    if (end === -1) continue;
-    const candidate = source.slice(i, end + 1);
-    try {
-      JSON.parse(candidate);
-      return candidate;
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
-
-function balancedEnd(s: string, open: number): number {
-  let depth = 0;
-  let inString = false;
-  for (let i = open; i < s.length; i++) {
-    const ch = s[i];
-    if (inString) {
-      if (ch === "\\") i++;
-      else if (ch === '"') inString = false;
-    } else if (ch === '"') {
-      inString = true;
-    } else if (ch === "{") {
-      depth++;
-    } else if (ch === "}") {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return -1;
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-export interface CallSessionOptions {
-  mission: string;
-  system?: string;
-  /** Evidence tree copied to <tmp>/context for the session. */
-  contextDir?: string | null;
-  label: string;
-  spec: ChannelSpec;
-  /** Wall budget per attempt override (seconds); default spec.timeout. */
-  timeout?: number;
-  /** Transport attempts override; default TRANSPORT_ATTEMPTS. */
-  maxAttempts?: number;
-  /** Subpath of the session workspace to copy out before it is destroyed. */
-  harvest?: string | null;
-  /** Audit + cache root; no cache and no audit when null. */
-  auditDir?: string | null;
-  /** pi binary override; tests point this at the offline stub. */
-  piBin?: string;
-  /** Optional cancellation signal: aborts the child session. */
-  signal?: AbortSignal;
 }
 
 /** One session (Proposer.call): cached when the audit dir holds the same fingerprint,

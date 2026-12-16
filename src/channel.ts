@@ -30,7 +30,7 @@ import { costUsdOf, parsePiJson } from "./stream.ts";
 import { killTree } from "./process.ts";
 import { round6 } from "./util.ts";
 export { parsePiJson };
-import type { ChannelSpec } from "./spec.ts";
+import type { ChannelSpec } from "./types.ts";
 import type { ChannelReply } from "./types.ts";
 
 /** The default wall for channel sessions when the spec carries none. */

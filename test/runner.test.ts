@@ -200,6 +200,7 @@ test("runProbe captures the stub stream offline and returns the probe artifacts"
       model: "m",
       piBin: STUB,
       wallSeconds: 10,
+      allowUnsandboxed: true,
     });
     assert.equal(res.runDir, join(ws, "runs", "r1"));
     assert.equal(res.streamPath, join(res.runDir, "stream.jsonl"));
@@ -270,3 +271,24 @@ process.exit(r.status ?? 1);
   },
 );
 
+
+test("runProbe refuses to run without a sandbox unless explicitly waived", async () => {
+  const ws = tempDir("h2-nosandbox-");
+  try {
+    writeFileSync(join(ws, "task.md"), "do things");
+    await assert.rejects(
+      () =>
+        runProbe({
+          workspace: ws,
+          promptPath: join(ws, "task.md"),
+          runId: "r1",
+          model: "m",
+          piBin: STUB,
+          wallSeconds: 5,
+        }),
+      /probe refused: no sandbox configured/,
+    );
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
+});

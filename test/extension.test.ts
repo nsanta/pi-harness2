@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -471,7 +472,9 @@ test("command handlers catch failures and notify at level error instead of throw
 });
 
 test("the h2_run tool runs the same flow and returns a summarizing result", async () => {
-  const pi = fakePi();
+  process.env.H2_ALLOW_MODEL_RUNS = "1";
+  try {
+    const pi = fakePi();
   const stateDir = tempState();
   await seedHarness(stateDir, SEED);
   const { deps } = runDeps();
@@ -488,7 +491,26 @@ test("the h2_run tool runs the same flow and returns a summarizing result", asyn
   assert.equal(result.details.finalTreeFiles, 2);
   assert.equal(result.details.best?.label, "general-1");
   assert.ok(result.content[0]!.text.includes("Report:"));
-  assert.ok(existsSync(join(stateDir, "runs", "t", "r-20251020-cafe", "report.md")));
+    assert.ok(existsSync(join(stateDir, "runs", "t", "r-20251020-cafe", "report.md")));
+  } finally {
+    delete process.env.H2_ALLOW_MODEL_RUNS;
+  }
+});
+
+test("the h2_run tool is refused unless H2_ALLOW_MODEL_RUNS is enabled", async () => {
+  delete process.env.H2_ALLOW_MODEL_RUNS;
+  const pi = fakePi();
+  const stateDir = tempState();
+  await seedHarness(stateDir, SEED);
+  const { deps, captured } = runDeps();
+  harness2(asPi(pi), { stateDir, deps });
+  const res = (await pi.tools.get("h2_run")!.execute("c", { task: "t" }, undefined, undefined, fakeCtx())) as {
+    isError?: boolean;
+    content: Array<{ text: string }>;
+  };
+  assert.equal(res.isError, true);
+  assert.ok(res.content[0]!.text.includes("H2_ALLOW_MODEL_RUNS"));
+  assert.equal(captured(), null);
 });
 
 test("the h2_run tool reports failures with isError instead of throwing", async () => {
@@ -657,4 +679,27 @@ test("h2:report reproduces the archived report byte-for-byte", async () => {
   const rerendered = readFileSync(outcome.reportPath, "utf8");
   assert.equal(rerendered, outcome.report);
   assert.ok(rerendered.includes("## Changed files vs base"));
+});
+
+test("state hardening: symlinked run paths are refused and stale staging dirs are swept", async () => {
+  const stateDir = tempState();
+  await seedHarness(stateDir, SEED);
+  mkdirSync(join(stateDir, "runs", "demo"), { recursive: true });
+  const outside = mkdtempSync(join(tmpdir(), "h2-outside-"));
+  try {
+    mkdirSync(join(outside, "r-1"), { recursive: true });
+    if (process.platform !== "win32") {
+      symlinkSync(join(outside, "r-1"), join(stateDir, "runs", "demo", "r-1"));
+      assert.throws(() => resolveRunDir(stateDir, "demo/r-1"), /symlink/);
+    }
+    mkdirSync(join(stateDir, ".harness-staging-old"), { recursive: true });
+    mkdirSync(join(stateDir, "library", ".staging-old"), { recursive: true });
+    const pi = fakePi();
+    harness2(asPi(pi), { stateDir });
+    await pi.commands.get("h2:init")!.handler("", fakeCtx());
+    assert.ok(!existsSync(join(stateDir, ".harness-staging-old")));
+    assert.ok(!existsSync(join(stateDir, "library", ".staging-old")));
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
 });

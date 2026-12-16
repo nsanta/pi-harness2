@@ -38,8 +38,9 @@ Requires pi (the `pi` binary on PATH) and Node >= 22. Zero runtime dependencies.
 /h2:status                     # ledger tail + library size
 ```
 
-`h2:report [runid]` (re)writes `runs/<runid>/report.md`; the model can also call the
-`h2_run` tool directly with `{task, k?, mode?}`.
+`h2:report [runid]` (re)writes `runs/<runid>/report.md`. The model can call the `h2_run`
+tool directly with `{task, k?, mode?}` only when `H2_ALLOW_MODEL_RUNS=1` is set; by
+default runs are user-initiated via `/h2:run`.
 
 ## State layout
 
@@ -50,8 +51,8 @@ Everything lives under `.harness2/` (default; see Configuration):
   config.json        # optional settings file
   harness/           # the live harness tree (systemprompt.md, guardrails.md, skills/, …)
   harness.bak-<id>/  # one-time pre-adopt backup of the previous tree
-  ledger.jsonl       # one JSON line per run stage (audit trail)
-  runs/<runid>/      # stream.jsonl, trajectory.md, final/, report.md, stages.json
+  ledger.jsonl       # one JSON line per run stage (audit trail, with runId)
+  runs/<slug>/<runid>/ # stream.jsonl, trajectory.md, final/, report.md, stages.json
   library/<slug>/    # adopted tree snapshot + lessons.md + entry.json per task
 ```
 
@@ -68,6 +69,10 @@ Invalid values fail loudly with the offending key or variable named.
 | `mode` | `H2_MODE` | `parallel` | `parallel` (width) or `sequential` (depth) |
 | `wallSeconds` | `H2_WALL_SECONDS` | `900` | Wall budget per channel call, seconds |
 | `piBin` | `H2_PI_BIN` | `pi` | pi binary used for probes and channel calls |
+| *(env only)* | `H2_PROBE_SANDBOX` | `[]` | JSON argv prefix wrapping every probe (see Security notes) |
+| *(env only)* | `H2_ALLOW_UNSANDBOXED_PROBES` | `false` | `1`/`true` waives the probe sandbox requirement |
+| *(env only)* | `H2_ALLOW_MODEL_RUNS` | `false` | `1`/`true` lets the model call `h2_run` |
+| *(env only)* | `H2_MAX_COST_USD` | none | Per-run channel-cost ceiling in USD; stops further paid stages |
 
 ## Design invariants
 
@@ -99,9 +104,18 @@ Invalid values fail loudly with the offending key or variable named.
   never repo `config.json`); every probe child is spawned behind it and `{workspace}` tokens
   are replaced with the staged workspace path. Example (bubblewrap):
   `H2_PROBE_SANDBOX='["bwrap","--ro-bind","/","/","--bind","{workspace}","{workspace}","--chdir","{workspace}","--unshare-net","--die-with-parent","--"]'`.
-- **Probes are not sandboxed by default** — without `H2_PROBE_SANDBOX` they run
-  model-authored scripts with `--approve` under your user account. Use a sandbox or a
-  container/VM when tasks or repositories are untrusted.
+- **Probes are refused without a sandbox** — `runProbe` fails unless `H2_PROBE_SANDBOX` is
+  configured or `H2_ALLOW_UNSANDBOXED_PROBES=1` explicitly waives the requirement. A probe
+  runs model-authored scripts with `--approve`, so use a real sandbox/container for
+  untrusted tasks or repositories.
+- **Security knobs are env-only** — `H2_PROBE_SANDBOX`, `H2_ALLOW_UNSANDBOXED_PROBES`,
+  `H2_ALLOW_MODEL_RUNS` and `H2_MAX_COST_USD` are never read from a repo-local
+  `config.json`.
+- **State is owner-only and symlink-safe** — state directories are created `0700`, state
+  files `0600` and reports/stages are written atomically; state paths refuse symlink
+  components; stale `.staging-*` / `.harness-retired-*` directories are swept on init/run.
+- **Budget ceiling** — `H2_MAX_COST_USD` bounds channel spend per run and skips further
+  paid stages (probe/judge/compose/reflect) once reached.
 
 ## Honest limitations
 
@@ -111,8 +125,8 @@ Invalid values fail loudly with the offending key or variable named.
 - **No benchmark adapters** — judgement is an LLM rubric judge, not a grader; scores are
   opinions with evidence, not measurements.
 - **Model cost** — every `h2:run` makes real channel calls (propose, judge, compose,
-  reflect per candidate); `--k` multiplies it.
-- Fingerprints are sha256 and not comparable with the Python core's sha1 runmarks.
+  reflect per candidate); `--k` multiplies it. Set `H2_MAX_COST_USD` to cap a run.
+- Fingerprints are sha256 and not comparable with the Python core's sha1 digests.
 
 ## Attribution
 

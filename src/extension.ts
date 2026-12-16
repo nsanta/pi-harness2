@@ -12,17 +12,14 @@
 
 import { randomBytes } from "node:crypto";
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   CONFIG_DEFAULTS,
@@ -33,6 +30,14 @@ import {
   type HarnessConfig,
 } from "./config.ts";
 import { writeFileAtomic } from "./process.ts";
+import {
+  assertNotSymlink,
+  cleanupStaleState,
+  contained,
+  materializeTree,
+  safeSegment,
+  swapHarness,
+} from "./state.ts";
 import { errText } from "./util.ts";
 import { Library, slugify } from "./library.ts";
 import { renderRunReport } from "./report.ts";
@@ -40,7 +45,6 @@ import { runMode as runModeReal, type ModeResult, type Stage } from "./recursion
 import { clip } from "./runner.ts";
 import {
   diffTrees,
-  normalizeRel,
   PI_SURFACE,
   readDirAll,
   readTree,
@@ -92,32 +96,6 @@ export interface RunHarnessInput {
   signal?: AbortSignal;
 }
 
-/** Validate one path segment taken from user/model input. Rejects empty strings,
- * separators, traversal segments and NUL so it can be joined under a trusted root. */
-function safeSegment(value: string, label: string): string {
-  if (
-    value === "" ||
-    value === "." ||
-    value === ".." ||
-    /[\\/\0]/.test(value) ||
-    value !== value.trim()
-  ) {
-    throw new Error(`invalid ${label} ${JSON.stringify(value)}: expected a single path segment`);
-  }
-  return value;
-}
-
-/** Resolve `parts` under `root` and refuse any result that escapes it (defense in depth
- * even after segment validation). */
-function contained(root: string, ...parts: string[]): string {
-  const base = resolve(root);
-  const target = resolve(base, ...parts);
-  if (target !== base && !target.startsWith(base + sep)) {
-    throw new Error(`path escapes ${base}: ${target}`);
-  }
-  return target;
-}
-
 export interface RunHarnessOutcome {
   runId: string;
   ok: boolean;
@@ -143,6 +121,7 @@ export async function runHarness(
 ): Promise<RunHarnessOutcome> {
   const deps: HarnessDeps = { ...defaultDeps(), ...overrides };
   const stateDir = input.stateDir ?? DEFAULT_STATE_DIR;
+  cleanupStaleState(stateDir);
   const harnessDir = join(stateDir, "harness");
   const baseTree = deps.readTree(PI_SURFACE, harnessDir);
   if (Object.keys(baseTree).length === 0) {
@@ -173,10 +152,12 @@ export async function runHarness(
     wallSeconds: config.wallSeconds,
     piBin: config.piBin,
     sandbox: config.probeSandbox,
+    allowUnsandboxed: config.allowUnsandboxedProbes,
+    maxCostUsd: config.maxCostUsd,
     signal: input.signal,
   });
   const runDir = join(stateDir, "runs", taskSlug, runId);
-  mkdirSync(runDir, { recursive: true });
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
   let finalDir: string | null = null;
   let finalTreeFiles = 0;
   if (result.finalTree !== null) {
@@ -240,16 +221,6 @@ const SEED_FILES: Array<[rel: string, content: string]> = [
   [join("tool_descriptions", "tool_guidance.md"), ""],
 ];
 
-/** Write every tree entry as a real file, INCLUDING empty ones — unlike tree.ts's
- * writeTree, whose ""-is-deletion contract must not apply to backups and seeds. */
-function materializeTree(tree: Tree, dest: string): void {
-  for (const [rel, content] of Object.entries(tree)) {
-    const target = join(dest, ...normalizeRel(rel).split("/"));
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content, "utf8");
-  }
-}
-
 /** Structural subset of ExtensionCommandContext that handlers actually use; keeps the
  * command implementations testable against a plain fake. */
 interface Notifier {
@@ -279,7 +250,8 @@ function notifyOutcome(ctx: Notifier, outcome: RunHarnessOutcome): void {
 }
 
 async function cmdInit(stateDir: string, ctx: Notifier): Promise<void> {
-  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  cleanupStaleState(stateDir);
   const created: string[] = [];
   const skipped: string[] = [];
   const seedIn = (rel: string, content: string): void => {
@@ -288,15 +260,18 @@ async function cmdInit(stateDir: string, ctx: Notifier): Promise<void> {
       skipped.push(target);
       return;
     }
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content, "utf8");
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    writeFileSync(target, content, { encoding: "utf8", mode: 0o600 });
     created.push(target);
   };
   for (const [rel, content] of SEED_FILES) seedIn(rel, content);
   const configPath = join(stateDir, "config.json");
   if (existsSync(configPath)) skipped.push(configPath);
   else {
-    writeFileSync(configPath, `${JSON.stringify(CONFIG_DEFAULTS, null, 2)}\n`, "utf8");
+    writeFileSync(configPath, `${JSON.stringify(CONFIG_DEFAULTS, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
     created.push(configPath);
   }
   const createdList = created.map((p) => `- ${p}`).join("\n");
@@ -404,7 +379,8 @@ export function resolveRunDir(stateDir: string, ref: string): ResolvedRun {
     let dir: string;
     try {
       dir = contained(runsRoot, taskSlug, runId);
-    } catch {
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("symlink")) throw e;
       throw new Error(guidance);
     }
     if (!existsSync(dir)) throw new Error(guidance);
@@ -437,6 +413,7 @@ async function cmdAdopt(stateDir: string, rawArgs: string, ctx: Notifier): Promi
     throw new Error(`no final tree for run "${runId}" at ${finalDir}; run h2:run first`);
   }
   const harnessDir = join(stateDir, "harness");
+  assertNotSymlink(harnessDir, "harness directory");
   // The backup is verbatim (off-surface files included); the diff is between editable
   // trees, so a stray user file never reads as an adoption deletion.
   const beforeAll = readDirAll(harnessDir);
@@ -477,31 +454,6 @@ function ledgerTail(stateDir: string, n: number): string[] {
     .split("\n")
     .filter((l) => l.trim() !== "");
   return lines.slice(-n);
-}
-
-/** Replace <stateDir>/harness with `after` atomically: copy current harness into staging,
- * apply the tree there, swap directories with a rollback on failure. */
-function swapHarness(stateDir: string, harnessDir: string, after: Tree): void {
-  const stamp = `${process.pid}-${Date.now()}-${randomBytes(3).toString("hex")}`;
-  const staging = join(stateDir, `.harness-staging-${stamp}`);
-  const retired = join(stateDir, `.harness-retired-${stamp}`);
-  const hadHarness = existsSync(harnessDir);
-  try {
-    if (hadHarness) cpSync(harnessDir, staging, { recursive: true });
-    else mkdirSync(staging, { recursive: true });
-    writeTreeSurface(PI_SURFACE, after, staging);
-    if (hadHarness) renameSync(harnessDir, retired);
-    try {
-      renameSync(staging, harnessDir);
-    } catch (e) {
-      if (hadHarness) renameSync(retired, harnessDir);
-      throw e;
-    }
-    if (hadHarness) rmSync(retired, { recursive: true, force: true });
-  } catch (e) {
-    rmSync(staging, { recursive: true, force: true });
-    throw e;
-  }
 }
 
 async function cmdStatus(stateDir: string, ctx: Notifier): Promise<void> {
@@ -795,6 +747,15 @@ export default function harness2(pi: ExtensionAPI, options: Harness2Options = {}
             ? (signal as AbortSignal)
             : undefined;
         if (abortSignal?.aborted) return fail("cancelled");
+        // Model-initiated runs are opt-in: a prompt injection must not be able to start
+        // billable runs on its own. The user's /h2:run command is unaffected.
+        const cfg = (deps.loadConfig ?? loadConfig)(stateDir);
+        if (!cfg.allowModelRuns) {
+          return fail(
+            "model-initiated runs are disabled; run /h2:run instead or set " +
+              "H2_ALLOW_MODEL_RUNS=1 to allow the h2_run tool",
+          );
+        }
         const outcome = await runHarness(
           { task, k, mode, stateDir, signal: abortSignal },
           deps,

@@ -17,6 +17,9 @@ const ENV_KEYS = [
   "H2_WALL_SECONDS",
   "H2_DOCS_DIR",
   "H2_PROBE_SANDBOX",
+  "H2_ALLOW_UNSANDBOXED_PROBES",
+  "H2_ALLOW_MODEL_RUNS",
+  "H2_MAX_COST_USD",
 ];
 
 test("publish.docsDir defaults to docs; H2_DOCS_DIR overrides it", () => {
@@ -113,6 +116,9 @@ test("loadConfig returns the documented defaults with no file and no env", () =>
       seed: null,
       tag: "",
       probeSandbox: [],
+      allowUnsandboxedProbes: false,
+      allowModelRuns: false,
+      maxCostUsd: null,
     });
   });
 });
@@ -133,6 +139,9 @@ test("a partial config.json merges over the defaults", () => {
       seed: null,
       tag: "",
       probeSandbox: [],
+      allowUnsandboxedProbes: false,
+      allowModelRuns: false,
+      maxCostUsd: null,
     });
   });
 });
@@ -281,5 +290,39 @@ test("hardening: probeSandbox comes only from H2_PROBE_SANDBOX env, as a JSON to
     // A repo-local config cannot inject a probe sandbox prefix.
     writeFileSync(join(dir, "config.json"), JSON.stringify({ probeSandbox: ["/bin/sh"] }));
     assert.deepEqual(loadConfig(dir).probeSandbox, []);
+  });
+});
+
+test("hardening: env-only security knobs parse and reject bad values", async () => {
+  withEnv(
+    {
+      H2_ALLOW_UNSANDBOXED_PROBES: "1",
+      H2_ALLOW_MODEL_RUNS: "true",
+      H2_MAX_COST_USD: "2.5",
+    },
+    () => {
+      const cfg = loadConfig(tempState());
+      assert.equal(cfg.allowUnsandboxedProbes, true);
+      assert.equal(cfg.allowModelRuns, true);
+      assert.equal(cfg.maxCostUsd, 2.5);
+    },
+  );
+  withEnv({ H2_ALLOW_MODEL_RUNS: "yes" }, () => {
+    assert.throws(() => loadConfig(tempState()), /H2_ALLOW_MODEL_RUNS/);
+  });
+  withEnv({ H2_MAX_COST_USD: "0" }, () => {
+    assert.throws(() => loadConfig(tempState()), /H2_MAX_COST_USD/);
+  });
+  withEnv({}, () => {
+    const dir = tempState();
+    // Repo-local config cannot enable model runs or lift the cost cap.
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({ allowModelRuns: true, maxCostUsd: 100, allowUnsandboxedProbes: true }),
+    );
+    const cfg = loadConfig(dir);
+    assert.equal(cfg.allowModelRuns, false);
+    assert.equal(cfg.maxCostUsd, null);
+    assert.equal(cfg.allowUnsandboxedProbes, false);
   });
 });

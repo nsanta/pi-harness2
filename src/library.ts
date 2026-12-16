@@ -76,12 +76,15 @@ export class Library {
       fingerprint: fingerprint(entry.tree),
       created: new Date().toISOString(),
     };
-    mkdirSync(this.dir, { recursive: true });
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const tag = `${Date.now()}-${stagingCounter++}`;
     const staging = join(this.dir, `.staging-${slug}-${tag}`);
     writeTree(PI_SURFACE, entry.tree, join(staging, "harness"), { stubs: false });
-    writeFileSync(join(staging, "lessons.md"), entry.lessons, "utf8");
-    writeFileSync(join(staging, "entry.json"), `${JSON.stringify(rec, null, 2)}\n`, "utf8");
+    writeFileSync(join(staging, "lessons.md"), entry.lessons, { encoding: "utf8", mode: 0o600 });
+    writeFileSync(join(staging, "entry.json"), `${JSON.stringify(rec, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
     const target = this.entryDir(slug);
     const retired = `${target}.retired-${tag}`;
     const hadOld = existsSync(target);
@@ -163,12 +166,12 @@ export class Library {
   /** Rewrite library/index.md from disk: one "- <taskSlug>: <summary>" line per entry,
    * slug-sorted. Returns the written text ("" for an empty library). */
   rebuildIndex(): string {
-    mkdirSync(this.dir, { recursive: true });
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const body = this.entries()
       .map((e) => `- ${e.taskSlug}: ${e.summary}`)
       .join("\n");
     const text = body ? `${body}\n` : "";
-    writeFileSync(join(this.dir, "index.md"), text, "utf8");
+    writeFileSync(join(this.dir, "index.md"), text, { encoding: "utf8", mode: 0o600 });
     return text;
   }
 }

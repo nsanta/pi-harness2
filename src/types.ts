@@ -1,4 +1,17 @@
-/** Shared types for the pi-harness2 harness² port (group G1+). */
+/** Shared types for the pi-harness2 harness² port. */
+
+/** How to reach one model on the improver/selector channel. On the pi package there is
+ * exactly one channel kind ("pi"): a one-shot headless pi session. */
+export interface ChannelSpec {
+  kind: "pi";
+  model: string;
+  /** Kept for parity with the reference method; the pi channel ignores it. */
+  effort: string;
+  /** Kept for parity; the pi channel has no step cap. */
+  steps: number;
+  /** Wall budget per attempt, in seconds. */
+  timeout: number;
+}
 
 /** The c1..c8 tree: harness-relative POSIX path -> file content.
  *

@@ -70,7 +70,9 @@ loading the extension is free.
 | `/h2:report [runid]` | Render the markdown report for a run (latest if omitted). Falls back to a labeled ledger-tail summary when stage records are missing. |
 
 The model can also drive a run itself via the `h2_run` tool (`task` required; optional
-`k`, `mode`). Failures surface as `isError` tool results, never as thrown exceptions.
+`k`, `mode`) only when `H2_ALLOW_MODEL_RUNS=1`; by default runs are user-initiated.
+Probes require `H2_PROBE_SANDBOX` or an explicit `H2_ALLOW_UNSANDBOXED_PROBES=1` waiver,
+and `H2_MAX_COST_USD` caps channel spend per run. Failures surface as `isError` tool results, never as thrown exceptions.
 
 ## Configuration
 

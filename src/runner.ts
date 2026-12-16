@@ -82,6 +82,8 @@ export interface RunProbeOptions extends PiLaunchOptions {
   /** Optional argv prefix sandboxing the child (H2_PROBE_SANDBOX); `{workspace}` tokens
    * are replaced with the staged workspace path. */
   sandbox?: string[];
+  /** Explicit opt-out of the sandbox requirement (H2_ALLOW_UNSANDBOXED_PROBES=1). */
+  allowUnsandboxed?: boolean;
 }
 
 /** Prepend the sandbox argv prefix to a probe command, substituting `{workspace}`. */
@@ -97,6 +99,15 @@ export function sandboxArgv(sandbox: readonly string[] | undefined, workspace: s
  * <runDir>/stream.jsonl and stderr into <runDir>/stderr.log. pi has no timeout flag, so
  * the wall is enforced here; a killed run resolves with exitCode null and never rejects. */
 export function runProbe(opts: RunProbeOptions): Promise<ProbeResult> {
+  if ((!opts.sandbox || opts.sandbox.length === 0) && !opts.allowUnsandboxed) {
+    return Promise.reject(
+      new Error(
+        "probe refused: no sandbox configured; set H2_PROBE_SANDBOX to a sandbox argv " +
+          "prefix (use {workspace} for the workspace path) or " +
+          "H2_ALLOW_UNSANDBOXED_PROBES=1 to explicitly run probes unsandboxed",
+      ),
+    );
+  }
   const wallSeconds = opts.wallSeconds ?? 600;
   const runDir = join(opts.workspace, "runs", opts.runId);
   const streamPath = join(runDir, "stream.jsonl");

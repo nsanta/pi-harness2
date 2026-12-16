@@ -551,3 +551,36 @@ test("runParallel records the candidate-tree diversity census on the result", as
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("maxCostUsd stops a run before further paid stages", async () => {
+  const root = tmpRoot();
+  try {
+    let probes = 0;
+    const deps: Partial<RecursionDeps> = {
+      propose: async () => ({
+        edits: {},
+        notes: "n",
+        attempts: 1,
+        costUsd: 0.01,
+      }),
+      compose: async () => {
+        throw new Error("compose must not be called over budget");
+      },
+      runProbe: async (opts) => {
+        probes++;
+        return probeWriter()(opts);
+      },
+      judge: async () => {
+        throw new Error("judge must not be called over budget");
+      },
+      reflect: async () => "",
+    };
+    const res = await runParallel({ ...INPUT(root, deps), maxCostUsd: 0.005 });
+    assert.equal(res.ok, false);
+    assert.equal(res.finalTree, null);
+    assert.equal(probes, 0);
+    assert.ok(res.stages.some((s) => s.name.endsWith("-budget") && !s.ok));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -34,9 +34,11 @@ import {
 import { PROPOSER_CONCURRENCY } from "./config.ts";
 import { emitLesson, Library, reflect, slugify } from "./library.ts";
 import { compose, propose, ProposerError } from "./proposer.ts";
+import { readFileCapped } from "./process.ts";
 import { renderTrajectory, runProbe, stageWorkspace } from "./runner.ts";
 import { anonIds, orderGradedFirst, poolSlots } from "./selection.ts";
 import { diversity, PI_SURFACE } from "./tree.ts";
+import { costUsdOf } from "./stream.ts";
 import { applyEdits, errText } from "./util.ts";
 import type { ProbeResult, TrajectoryOptions, Tree } from "./types.ts";
 
@@ -76,6 +78,7 @@ export type RunProbeDep = (opts: {
   piBin?: string;
   signal?: AbortSignal;
   sandbox?: string[];
+  allowUnsandboxed?: boolean;
 }) => Promise<ProbeResult>;
 
 /** Everything the engine needs from the outside. `reflect` is a fifth, optional-in-spirit
@@ -118,6 +121,10 @@ export interface RunInput {
   piBin?: string;
   /** Optional probe sandbox argv prefix (H2_PROBE_SANDBOX). */
   sandbox?: string[];
+  /** Explicit sandbox opt-out (H2_ALLOW_UNSANDBOXED_PROBES=1). */
+  allowUnsandboxed?: boolean;
+  /** Optional per-run channel cost ceiling in USD (H2_MAX_COST_USD). */
+  maxCostUsd?: number | null;
   /** Optional cancellation signal propagated to probe children. */
   signal?: AbortSignal;
   /** Dependency overrides; each defaults to the real implementation. */
@@ -149,7 +156,7 @@ function appendLedger(
   runId: string,
   stages: Stage[],
 ): void {
-  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   for (const s of stages) {
     const row = {
       ts: new Date().toISOString(),
@@ -163,7 +170,10 @@ function appendLedger(
       costUsd: s.costUsd,
       detail: s.detail ?? "",
     };
-    appendFileSync(join(stateDir, "ledger.jsonl"), `${JSON.stringify(row)}\n`, "utf8");
+    appendFileSync(join(stateDir, "ledger.jsonl"), `${JSON.stringify(row)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
   }
 }
 
@@ -174,6 +184,7 @@ export interface ProbeOutcome {
   deliverable: string;
   streamPath: string;
   exitCode: number | null;
+  costUsd: number;
 }
 
 /** Probe one candidate tree on the task in a throwaway mkdtemp workspace: stage the tree,
@@ -191,6 +202,7 @@ export async function probe(
     stateDir?: string;
     signal?: AbortSignal;
     sandbox?: string[];
+    allowUnsandboxed?: boolean;
     runProbe: RunProbeDep;
   },
   tree: Tree,
@@ -211,16 +223,19 @@ export async function probe(
       piBin: input.piBin,
       signal: input.signal,
       sandbox: input.sandbox,
+      allowUnsandboxed: input.allowUnsandboxed,
     });
     const trajectory = renderTrajectory(res.streamPath, PROBE_RENDER);
     const deliverable = extractLastAssistantText(res.streamPath);
     if (input.stateDir) {
       const archive = join(input.stateDir, "runs", input.taskSlug ?? slugify(input.task), runId);
-      mkdirSync(archive, { recursive: true });
+      mkdirSync(archive, { recursive: true, mode: 0o700 });
       if (existsSync(res.streamPath)) copyFileSync(res.streamPath, join(archive, "stream.jsonl"));
       writeFileSync(join(archive, "trajectory.md"), trajectory, "utf8");
     }
-    return { trajectory, deliverable, streamPath: res.streamPath, exitCode: res.exitCode };
+    const raw = readFileCapped(res.streamPath, 64 * 1024 * 1024);
+    const costUsd = raw === null ? 0 : costUsdOf(raw);
+    return { trajectory, deliverable, streamPath: res.streamPath, exitCode: res.exitCode, costUsd };
   } finally {
     rmSync(ws, { recursive: true, force: true });
   }
@@ -329,6 +344,11 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
   const stages: Stage[] = [];
   const fellBack: string[] = [];
   const candidates: Candidate[] = [];
+  const maxCost = input.maxCostUsd ?? null;
+  let spentUsd = 0;
+  const overBudget = (): boolean => maxCost !== null && spentUsd >= maxCost;
+  const budgetStage = (label: string): Stage =>
+    stage(`${label}-budget`, false, 0, 0, `cost budget exhausted (max $${maxCost!.toFixed(6)})`);
   const slots = poolSlots(k);
   interface SlotResult {
     stages: Stage[];
@@ -341,6 +361,9 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
     const name = `${variant}-${idx}`;
     const runId = `${randomUUID().slice(0, 8)}-${variant}-${idx}`;
     const slotStages: Stage[] = [];
+    if (overBudget()) {
+      return { stages: [budgetStage(`propose-${name}`)], fellBack: [name], candidate: null };
+    }
     let proposedEdits: Tree;
     let candidateTree: Tree;
     try {
@@ -355,11 +378,16 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
         signal: input.signal,
       });
       slotStages.push(stage(`propose-${name}`, true, p.attempts, p.costUsd, p.notes));
+      spentUsd += p.costUsd;
       proposedEdits = p.edits;
       candidateTree = applyEdits(baseTree, p.edits);
     } catch (e) {
       const { attempts, costUsd } = proposerAudit(e);
       slotStages.push(stage(`propose-${name}`, false, attempts, costUsd, errText(e)));
+      return { stages: slotStages, fellBack: [name], candidate: null };
+    }
+    if (overBudget()) {
+      slotStages.push(budgetStage(`probe-${name}`));
       return { stages: slotStages, fellBack: [name], candidate: null };
     }
     let outcome: ProbeOutcome;
@@ -373,16 +401,22 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
           stateDir,
           signal: input.signal,
           sandbox: input.sandbox,
+          allowUnsandboxed: input.allowUnsandboxed,
           runProbe: deps.runProbe,
         },
         candidateTree,
         runId,
       );
       slotStages.push(
-        stage(`probe-${name}`, outcome.exitCode === 0, 1, 0, `exit ${outcome.exitCode}`),
+        stage(`probe-${name}`, outcome.exitCode === 0, 1, outcome.costUsd, `exit ${outcome.exitCode}`),
       );
+      spentUsd += outcome.costUsd;
     } catch (e) {
       slotStages.push(stage(`probe-${name}`, false, 0, 0, errText(e)));
+      return { stages: slotStages, fellBack: [name], candidate: null };
+    }
+    if (overBudget()) {
+      slotStages.push(budgetStage(`judge-${name}`));
       return { stages: slotStages, fellBack: [name], candidate: null };
     }
     let judgement: Judgement;
@@ -408,6 +442,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
         `${judgement.verdict} ${judgement.score}`,
       ),
     );
+    spentUsd += judgement.costUsd;
     return {
       stages: slotStages,
       fellBack: [],
@@ -439,7 +474,10 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
   const byScore = [...candidates].sort((a, b) => b.judgement.score - a.judgement.score);
   const top = orderGradedFirst(byScore, isGraded).filter(isGraded);
   let finalTree: Tree | null = null;
-  if (top.length > 0) {
+  if (top.length > 0 && overBudget()) {
+    stages.push(budgetStage("compose"));
+    fellBack.push("compose");
+  } else if (top.length > 0) {
     // Assign anonymous labels in a stable order INDEPENDENT of score (by internal slot
     // name), so the composer cannot read the ranking from the label order. The best
     // candidate is still computed from the score-sorted `top`.
@@ -461,6 +499,7 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
         signal: input.signal,
       });
       stages.push(stage("compose", true, comp.attempts, comp.costUsd, comp.notes));
+      spentUsd += comp.costUsd;
       finalTree = comp.tree;
     } catch (e) {
       const { attempts, costUsd } = proposerAudit(e);
@@ -487,7 +526,11 @@ export async function runParallel(input: RunInput): Promise<ModeResult> {
   const bestEvidence: BestEvidence | null = best
     ? { runId: best.runId, verdict: best.judgement.verdict, score: best.judgement.score }
     : null;
-  await reflectAndStore(input, deps, result, best?.trajectory ?? "", bestEvidence);
+  if (overBudget()) {
+    result.stages.push(stage("reflect", false, 0, 0, "skipped: cost budget exhausted"));
+  } else {
+    await reflectAndStore(input, deps, result, best?.trajectory ?? "", bestEvidence);
+  }
   appendLedger(stateDir, "parallel", k, taskSlug, runIdForLedger, result.stages);
   return result;
 }
@@ -505,6 +548,11 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
   const runIdForLedger = input.runId ?? "";
   const stages: Stage[] = [];
   const fellBack: string[] = [];
+  const maxCost = input.maxCostUsd ?? null;
+  let spentUsd = 0;
+  const overBudget = (): boolean => maxCost !== null && spentUsd >= maxCost;
+  const budgetStage = (label: string): Stage =>
+    stage(`${label}-budget`, false, 0, 0, `cost budget exhausted (max $${maxCost!.toFixed(6)})`);
   let current: Tree = { ...baseTree };
   let priorBest: {
     label: string;
@@ -517,6 +565,11 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
   for (let stepNo = 1; stepNo <= k; stepNo++) {
     const lens: "general" | "domain" = stepNo % 2 === 0 ? "general" : "domain";
     const name = `step-${stepNo}`;
+    if (overBudget()) {
+      stages.push(budgetStage(`${name}-propose`));
+      fellBack.push(`${name}:${lens}`);
+      break;
+    }
     const runId = `${randomUUID().slice(0, 8)}-step${stepNo}`;
     let candidateTree: Tree;
     try {
@@ -531,12 +584,18 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
         signal: input.signal,
       });
       stages.push(stage(`${name}-propose`, true, p.attempts, p.costUsd, p.notes));
+      spentUsd += p.costUsd;
       candidateTree = applyEdits(current, p.edits);
     } catch (e) {
       const { attempts, costUsd } = proposerAudit(e);
       stages.push(stage(`${name}-propose`, false, attempts, costUsd, errText(e)));
       fellBack.push(`${name}:${lens}`);
       continue;
+    }
+    if (overBudget()) {
+      stages.push(budgetStage(`${name}-probe`));
+      fellBack.push(`${name}:${lens}`);
+      break;
     }
     let outcome: ProbeOutcome;
     try {
@@ -549,16 +608,25 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
           stateDir,
           signal: input.signal,
           sandbox: input.sandbox,
+          allowUnsandboxed: input.allowUnsandboxed,
           runProbe: deps.runProbe,
         },
         candidateTree,
         runId,
       );
-      stages.push(stage(`${name}-probe`, outcome.exitCode === 0, 1, 0, `exit ${outcome.exitCode}`));
+      stages.push(
+        stage(`${name}-probe`, outcome.exitCode === 0, 1, outcome.costUsd, `exit ${outcome.exitCode}`),
+      );
+      spentUsd += outcome.costUsd;
     } catch (e) {
       stages.push(stage(`${name}-probe`, false, 0, 0, errText(e)));
       fellBack.push(`${name}:${lens}`);
       continue;
+    }
+    if (overBudget()) {
+      stages.push(budgetStage(`${name}-judge`));
+      fellBack.push(`${name}:${lens}`);
+      break;
     }
     let judgement: Judgement;
     try {
@@ -586,6 +654,7 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
         `${judgement.verdict} ${judgement.score} ${adopt ? "adopted" : "kept current"}`,
       ),
     );
+    spentUsd += judgement.costUsd;
     if (adopt) {
       current = candidateTree;
       priorBest = {
@@ -613,7 +682,11 @@ export async function runSequential(input: RunInput): Promise<ModeResult> {
     priorBest === null
       ? null
       : { runId: priorBest.runId, verdict: priorBest.verdict, score: priorBest.score };
-  await reflectAndStore(input, deps, result, priorBest?.trajectory ?? "", bestEvidence);
+  if (overBudget()) {
+    result.stages.push(stage("reflect", false, 0, 0, "skipped: cost budget exhausted"));
+  } else {
+    await reflectAndStore(input, deps, result, priorBest?.trajectory ?? "", bestEvidence);
+  }
   appendLedger(stateDir, "sequential", k, taskSlug, runIdForLedger, result.stages);
   return result;
 }

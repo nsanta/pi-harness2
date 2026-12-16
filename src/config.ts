@@ -6,8 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** Method constants, ported from config.py module level. */
-export const PHASE_WIDTH = 2;
+/** Method constants. */
 export const TRANSPORT_ATTEMPTS = 2;
 export const PROPOSER_CONCURRENCY = 2;
 
@@ -46,31 +45,7 @@ export const CHILD_ENV_ALLOW: ReadonlySet<string> = new Set([
   "no_proxy",
 ]);
 
-/** Legacy name kept for the config surface/docs: names that must NEVER reach a child. */
-export const SCRUB_ENV: ReadonlySet<string> = new Set([
-  "HARNESS2_JUDGE_API_KEY",
-  "HARNESS2_BRIDGE_KEY",
-  "HARNESS2_CODEX_API_KEY",
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_BEDROCK_BASE_URL",
-  "CLAUDE_CODE_USE_BEDROCK",
-  "OPENAI_API_KEY",
-  "GEMINI_API_KEY",
-  "GOOGLE_API_KEY",
-  "GOOGLE_GENERATIVE_AI_API_KEY",
-  "GITHUB_TOKEN",
-  "GH_TOKEN",
-  "SLACK_BOT_TOKEN",
-  "SLACK_WEBHOOK_URL",
-  "JIRA_API_TOKEN",
-  "AWS_ACCESS_KEY_ID",
-  "AWS_SECRET_ACCESS_KEY",
-  "AWS_SESSION_TOKEN",
-  "AWS_BEARER_TOKEN_BEDROCK",
-]);
-
+/** Provider credentials kept for a model prefix when spawning a child session. */
 const PROVIDER_KEYS: Record<string, readonly string[]> = {
   openai: ["OPENAI_API_KEY"],
   anthropic: ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"],
@@ -104,9 +79,20 @@ export function providerKeys(model: string): readonly string[] {
   return PROVIDER_KEYS[model.split("/", 1)[0] ?? ""] ?? [];
 }
 
+/** Security knobs that are env-only: a repo-local config.json must never be able to
+ * disable the probe sandbox, enable model-initiated runs, or lift the cost ceiling. */
+export const SECURITY_DEFAULTS = {
+  probeSandbox: [] as string[],
+  allowUnsandboxedProbes: false,
+  allowModelRuns: false,
+  maxCostUsd: null as number | null,
+};
+
+export type EnvOnlyKey = keyof typeof SECURITY_DEFAULTS;
+
 /** The tunable subset of HarnessConfig, written verbatim as the h2:init seed config.json.
  * stateDir is positional (where the config lives) and never appears in the file. */
-export const CONFIG_DEFAULTS: Omit<HarnessConfig, "stateDir"> = {
+export const CONFIG_DEFAULTS: Omit<HarnessConfig, "stateDir" | EnvOnlyKey> = {
   channelModel: "",
   solverModel: "",
   k: 1,
@@ -116,7 +102,6 @@ export const CONFIG_DEFAULTS: Omit<HarnessConfig, "stateDir"> = {
   domain: "general",
   seed: null,
   tag: "",
-  probeSandbox: [],
 };
 
 /** Default state root: <cwd>/.harness2. */
@@ -156,6 +141,13 @@ export interface HarnessConfig {
    * never read from a repo-local config.json. `{workspace}` tokens are replaced with the
    * staged probe workspace path. */
   probeSandbox: string[];
+  /** Explicit opt-out for the sandbox requirement (H2_ALLOW_UNSANDBOXED_PROBES=1). */
+  allowUnsandboxedProbes: boolean;
+  /** Whether the model-callable h2_run tool may start runs (H2_ALLOW_MODEL_RUNS=1). */
+  allowModelRuns: boolean;
+  /** Hard ceiling on a single run's accumulated channel cost in USD (H2_MAX_COST_USD);
+   * null means no ceiling. */
+  maxCostUsd: number | null;
   /** Optional publish settings. h2:publish is the ONLY feature allowed to write outside
    * the state directory, and only when that command runs; docsDir defaults to
    * DEFAULT_DOCS_DIR when absent. Kept out of CONFIG_DEFAULTS, so the seeded config.json
@@ -249,6 +241,7 @@ type Validator<T> = (source: string, key: string, value: unknown) => T;
 type KnownValue =
   | string
   | number
+  | boolean
   | "parallel"
   | "sequential"
   | { docsDir?: string }
@@ -305,7 +298,22 @@ const ENV_KEYS: Record<string, (source: string, key: string, raw: string) => Kno
     }
     return parsed as string[];
   },
+  H2_ALLOW_UNSANDBOXED_PROBES: asBoolEnv,
+  H2_ALLOW_MODEL_RUNS: asBoolEnv,
+  H2_MAX_COST_USD: (source, key, raw) => {
+    const n = Number(raw);
+    if (raw.trim() === "" || !Number.isFinite(n) || n <= 0) {
+      throw fail(source, key, raw, "a finite number > 0");
+    }
+    return n;
+  },
 };
+
+function asBoolEnv(source: string, key: string, raw: string): boolean {
+  if (raw === "1" || raw === "true") return true;
+  if (raw === "0" || raw === "false") return false;
+  throw fail(source, key, raw, '"1"/"true" or "0"/"false"');
+}
 
 function asSeed(source: string, key: string, value: unknown): number | null {
   if (value === null) return null;
@@ -338,7 +346,7 @@ function asTag(source: string, key: string, value: unknown): string {
  * then env. Unknown config.json keys are ignored (forward compatibility); known keys with
  * invalid values throw, naming the file or variable at fault. */
 export function loadConfig(stateDir: string = DEFAULT_STATE_DIR): HarnessConfig {
-  const values: Omit<HarnessConfig, "stateDir"> = { ...CONFIG_DEFAULTS };
+  const values: Omit<HarnessConfig, "stateDir"> = { ...CONFIG_DEFAULTS, ...SECURITY_DEFAULTS };
   const path = join(stateDir, "config.json");
   let rawFile: string;
   try {
@@ -385,4 +393,7 @@ const ENV_TO_CONFIG: Record<string, keyof Omit<HarnessConfig, "stateDir">> = {
   H2_WALL_SECONDS: "wallSeconds",
   H2_DOCS_DIR: "publish",
   H2_PROBE_SANDBOX: "probeSandbox",
+  H2_ALLOW_UNSANDBOXED_PROBES: "allowUnsandboxedProbes",
+  H2_ALLOW_MODEL_RUNS: "allowModelRuns",
+  H2_MAX_COST_USD: "maxCostUsd",
 };

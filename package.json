@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --experimental-strip-types --test \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint src test"
+    "lint": "oxlint src test",
+    "coverage": "node --experimental-strip-types --test --experimental-test-coverage \"test/*.test.ts\""
   },
   "engines": {
     "node": ">=22"

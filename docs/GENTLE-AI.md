@@ -14,7 +14,7 @@ workers vs `/h2:*`), disjoint state directories. Install both; nothing conflicts
 ## Setup checklist
 
 1. Gentle AI installed (it governs the session you are reading this in).
-2. `pi install /home/you/projects/pi-harness2` (or the git source).
+2. `pi install npm:pi-harness2` (or the git source / a local checkout).
 3. In any project: `/h2:init` when you are ready to tune a task type. `odd/` and
    `.harness2/` stay independent — never point one at the other.
 

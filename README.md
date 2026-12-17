@@ -18,6 +18,11 @@ result with one command.
 ## Install
 
 ```bash
+# from npm (latest published version)
+pi install npm:pi-harness2
+# or pinned to an exact version
+pi install npm:pi-harness2@0.1.0
+
 # from GitHub (default branch)
 pi install https://github.com/nsanta/pi-harness2
 # or pinned to a tag/commit via the git scheme
@@ -27,7 +32,10 @@ pi install git:github.com/nsanta/pi-harness2@<ref>
 pi install ./pi-harness2
 ```
 
-Requires pi (the `pi` binary on PATH) and Node >= 22. Zero runtime dependencies.
+Requires pi (the `pi` binary on PATH) and Node >= 22. Zero runtime dependencies. The
+package is published as [`pi-harness2`](https://www.npmjs.com/package/pi-harness2); add
+`--local`/`-l` to `pi install` to record the package in the project's `.pi/settings.json`
+instead of your personal settings.
 
 ## Quickstart
 

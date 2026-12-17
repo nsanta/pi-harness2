@@ -36,6 +36,11 @@ and remembers what worked.
 ## Install
 
 ```bash
+# from npm (latest published version)
+pi install npm:pi-harness2
+# or pinned to an exact version
+pi install npm:pi-harness2@0.1.0
+
 # from GitHub (default branch)
 pi install https://github.com/nsanta/pi-harness2
 # or pinned to a tag/commit via the git scheme
